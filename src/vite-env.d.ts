@@ -6,7 +6,6 @@ interface TrackAICameraImportBridge {
   scanNow: (options?: { forceImport?: boolean; ignoreImported?: boolean; analysisContext?: Record<string, unknown> }) => Promise<unknown>;
   cancel: () => Promise<{ cancelled: boolean }>;
   resetImportedState: () => Promise<{ reset: boolean; removed: number }>;
-  notifyProcessed?: (videoId: string) => Promise<{ ok: boolean; released: boolean }>;
   getStatus: () => Promise<unknown>;
   onStatus: (callback: (status: unknown) => void) => () => void;
   onProgress: (callback: (progress: unknown) => void) => () => void;
@@ -27,7 +26,10 @@ interface TrackAIWindowBridge {
     resolveMode: () => Promise<{
       mode: 'online' | 'local_gpu' | 'local_cpu';
       label: string;
+      ready?: boolean;
       reason?: string | null;
+      localOnly?: boolean;
+      profile?: string;
       localGpuReason?: string;
       localGpuDetails?: {
         reason?: string;

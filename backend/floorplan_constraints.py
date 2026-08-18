@@ -79,7 +79,7 @@ except ImportError:  # pragma: no cover - package import path
 
 DEFAULT_FLOORPLAN_ID = "kerama_marazzi_2025"
 FLOORPLAN_CONSTRAINT_REVISION = (
-    "kerama_operator_heading_trust_v43_start_edge_35deg"
+    "kerama_event_state_oracle_terminal_publish_v41_revisit_local_walk"
 )
 ASSET_ROOT = Path(__file__).resolve().parent / "assets" / "floorplans"
 
@@ -1143,7 +1143,7 @@ class FloorplanConstraintEngine:
         requested_start: np.ndarray,
         requested_direction: np.ndarray,
         *,
-        maximum_angle_degrees: float = 35.0,
+        maximum_angle_degrees: float = 25.0,
         minimum_margin_degrees: float = 15.0,
     ) -> dict[str, Any]:
         if len(self._topology_node_points) == 0 or self._topology_authored_node_count <= 0:
@@ -1193,23 +1193,21 @@ class FloorplanConstraintEngine:
                 "node_id": self._topology_node_id(nearest_node),
             }
         best = candidates[0]
-        best_angle = float(best["angle_error_degrees"])
         second_angle = (
             float(candidates[1]["angle_error_degrees"])
             if len(candidates) > 1 else float("inf")
         )
-        margin = second_angle - best_angle
-        # Operator heading is explicit ground truth. Accept the closest edge inside
-        # the heading cone; do not demand a large uniqueness margin (forks often
-        # have two near-parallel candidates and rejected valid operator clicks).
-        accepted = best_angle <= maximum_angle_degrees
+        margin = second_angle - float(best["angle_error_degrees"])
+        accepted = (
+            float(best["angle_error_degrees"]) <= maximum_angle_degrees
+            and margin >= minimum_margin_degrees
+        )
         result = {
             "accepted": accepted,
             "reason": None if accepted else "operator_start_edge_ambiguous_or_off_heading",
             "maximum_angle_degrees": maximum_angle_degrees,
             "minimum_margin_degrees": minimum_margin_degrees,
             "margin_degrees": margin if math.isfinite(margin) else None,
-            "operator_heading_trusted": True,
             "start_snap_meters": (
                 float(np.linalg.norm(current - requested_start))
                 * self.config.meters_per_pixel

@@ -64,20 +64,13 @@ desktop/
 docs/
 
 # Scripts
-scripts/
+scripts/*
+!scripts/electron-builder.rtx4060ti.cjs
+!scripts/build-windows-gpu-runtime.ps1
+!scripts/validate-windows-gpu-runtime.cjs
 
 # Temp / test
 test.txt
 test_small.txt
 outputs/
 tmp/
-
-# Local ops / debug scripts (may contain credentials)
-_*
-!.github/**
-
-# Local release artifacts
-.release/
-release-*/
-.tooling/
-_desktop_testdata/

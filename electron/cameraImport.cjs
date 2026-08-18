@@ -1,20 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
-
-function loadUploadFileFromPath() {
-  const modulePath = require.resolve('./uploadFromPath.cjs');
-  delete require.cache[modulePath];
-  let uploadModule = require(modulePath);
-  if (typeof uploadModule.uploadFileFromPath !== 'function') {
-    delete require.cache[modulePath];
-    uploadModule = require(modulePath);
-  }
-  if (typeof uploadModule.uploadFileFromPath !== 'function') {
-    throw new Error('uploadFileFromPath недоступен — перезапустите TrackAI Desktop');
-  }
-  return uploadModule.uploadFileFromPath;
-}
+const { uploadFileFromPath } = require('./uploadFromPath.cjs');
 
 const VIDEO_EXTENSIONS = new Set([
   '.mp4', '.avi', '.mov', '.mkv', '.webm', '.flv', '.wmv', '.3gp', '.mts', '.m2ts',
@@ -46,15 +33,7 @@ const CAMERA_VOLUME_HINTS = [
 function createAbortError() {
   const error = new Error('Импорт с камеры остановлен пользователем');
   error.name = 'AbortError';
-  error.code = 'ABORT_ERR';
   return error;
-}
-
-function isAbortError(error) {
-  if (!error) return false;
-  if (error.name === 'AbortError' || error.code === 'ABORT_ERR') return true;
-  const message = String(error.message || error);
-  return /aborted|AbortError|остановлен пользователем|Upload cancelled/i.test(message);
 }
 
 function getStatePath() {
@@ -335,7 +314,6 @@ function createCameraImportService(options) {
     const state = loadState();
     const uploaded = [];
 
-    const failedFiles = [];
     try {
       for (let index = 0; index < files.length; index += 1) {
         if (importAbortController.signal.aborted) {
@@ -353,86 +331,54 @@ function createCameraImportService(options) {
           });
         }
 
-        try {
-          const importer = importFile || ((input) => loadUploadFileFromPath()({ serverUrl, ...input }));
-          const result = await importer({
-            filePath: file.path,
-            fileName: file.name,
-            employeeName: ownerName.trim(),
-            analysisContext,
-            signal: importAbortController.signal,
-            onProgress: (percent) => {
-              if (typeof onProgress === 'function') {
-                onProgress({
-                  index: index + 1,
-                  total: files.length,
-                  fileName: file.name,
-                  filePath: file.path,
-                  percent,
-                  phase: 'uploading',
-                });
-              }
-            },
-          });
+        const importer = importFile || ((input) => uploadFileFromPath({ serverUrl, ...input }));
+        const result = await importer({
+          filePath: file.path,
+          fileName: file.name,
+          employeeName: ownerName.trim(),
+          analysisContext,
+          signal: importAbortController.signal,
+          onProgress: (percent) => {
+            if (typeof onProgress === 'function') {
+              onProgress({
+                index: index + 1,
+                total: files.length,
+                fileName: file.name,
+                filePath: file.path,
+                percent,
+                phase: 'uploading',
+              });
+            }
+          },
+        });
 
-          state.imported.push(file.fingerprint);
-          saveState(state);
+        state.imported.push(file.fingerprint);
+        saveState(state);
 
-          uploaded.push({
-            ...result,
-            ownerName: ownerName.trim(),
-            sourcePath: file.path,
-            volumeName: file.volumeName || null,
-          });
-          if (typeof onFileImported === 'function') {
-            // Await so UI can analyze this video (and inherit plan anchor)
-            // before the next camera file starts uploading.
-            await Promise.resolve(onFileImported(uploaded[uploaded.length - 1]));
-          }
-        } catch (error) {
-          if (isAbortError(error) || importAbortController?.signal?.aborted) {
-            break;
-          }
-          const message = error instanceof Error ? error.message : String(error);
-          failedFiles.push({ fileName: file.name, error: message });
-          currentStatus.lastError = `${file.name}: ${message}`;
-          emitStatus();
-          if (typeof onError === 'function') {
-            onError(new Error(`Не удалось загрузить ${file.name}: ${message}`));
-          }
-          // Ошибка одного файла не останавливает всю очередь.
+        uploaded.push({
+          ...result,
+          ownerName: ownerName.trim(),
+          sourcePath: file.path,
+          volumeName: file.volumeName || null,
+        });
+        if (typeof onFileImported === 'function') {
+          onFileImported(uploaded[uploaded.length - 1]);
         }
-      }
-
-      if (importAbortController?.signal?.aborted) {
-        currentStatus.lastError = null;
-        return uploaded;
       }
 
       if (typeof onBatchComplete === 'function' && uploaded.length > 0) {
         onBatchComplete(uploaded);
       }
-
-      if (failedFiles.length > 0 && uploaded.length === 0) {
-        const summary = new Error(
-          `Не удалось загрузить видео с камеры (${failedFiles[0].fileName}: ${failedFiles[0].error})`,
-        );
-        currentStatus.lastError = summary.message;
-        emitStatus();
-        throw summary;
-      }
-
       return uploaded;
     } catch (error) {
-      if (isAbortError(error) || importAbortController?.signal?.aborted) {
+      if (error?.name === 'AbortError') {
         currentStatus.lastError = null;
-        currentStatus.importing = false;
         emitStatus();
         return uploaded;
       }
       currentStatus.lastError = error instanceof Error ? error.message : String(error);
       emitStatus();
-      if (typeof onError === 'function' && failedFiles.length === 0) onError(error);
+      if (typeof onError === 'function') onError(error);
       throw error;
     } finally {
       importInProgress = false;
@@ -443,16 +389,13 @@ function createCameraImportService(options) {
   };
 
   const cancelImport = () => {
-    currentStatus.enabled = false;
-    const controller = importAbortController;
-    if (controller && !controller.signal.aborted) {
-      controller.abort(createAbortError());
+    if (!importInProgress || !importAbortController) {
+      return { cancelled: false };
     }
+    importAbortController.abort(createAbortError());
     currentStatus.lastError = null;
-    currentStatus.importing = false;
-    currentStatus.scanning = false;
     emitStatus();
-    return { cancelled: true, wasImporting: Boolean(controller) };
+    return { cancelled: true };
   };
 
   const resetImportedState = () => {
@@ -465,13 +408,7 @@ function createCameraImportService(options) {
     return { reset: true, removed };
   };
 
-  const scanNow = async ({
-    forceImport = false,
-    ignoreImported = false,
-    analysisContext = null,
-    maxFiles = 0,
-    fileNameIncludes = null,
-  } = {}) => {
+  const scanNow = async ({ forceImport = false, ignoreImported = false, analysisContext = null } = {}) => {
     if (currentStatus.scanning) return currentStatus;
     currentStatus.scanning = true;
     currentStatus.enabled = isEnabled();
@@ -480,14 +417,7 @@ function createCameraImportService(options) {
     try {
       const volumes = scanConnectedCameraVolumes();
       const state = loadState();
-      let allPendingFiles = getPendingFiles(volumes, state, { ignoreImported });
-      const nameFilter = typeof fileNameIncludes === 'string' ? fileNameIncludes.trim().toLowerCase() : '';
-      if (nameFilter) {
-        allPendingFiles = allPendingFiles.filter((file) => String(file.name || '').toLowerCase().includes(nameFilter));
-      }
-      const pendingFiles = Number.isFinite(maxFiles) && maxFiles > 0
-        ? allPendingFiles.slice(0, maxFiles)
-        : allPendingFiles;
+      const pendingFiles = getPendingFiles(volumes, state, { ignoreImported });
 
       currentStatus.volumes = volumes.map(({ files, ...rest }) => rest);
       currentStatus.pendingFiles = pendingFiles;
@@ -516,7 +446,6 @@ function createCameraImportService(options) {
       return;
     }
     pollTimer = setInterval(() => {
-      if (!isEnabled()) return;
       scanNow().catch((error) => {
         currentStatus.lastError = error instanceof Error ? error.message : String(error);
         emitStatus();

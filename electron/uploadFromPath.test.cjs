@@ -64,8 +64,6 @@ test('desktop upload registers and streams the complete video to the server', as
     filename: 'desktop-e2e-source.AVI',
     employee_name: 'Desktop test',
     client_source: 'camera_auto',
-    auto_analysis: false,
-    map_context: { auto_analysis: false },
   });
 
   const upload = requests[1];

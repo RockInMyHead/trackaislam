@@ -211,7 +211,6 @@ export interface MapContext {
   drawn_plan?: unknown[] | null;
   reference_point?: { x: number; y: number } | null;
   direction_point?: { x: number; y: number } | null;
-  queue_inherit_anchor?: boolean;
   batch_id?: string | null;
   batch_size?: number | null;
   employee_name?: string | null;
@@ -351,8 +350,7 @@ export class ApiClient {
     employeeName?: string,
     analysisMethod?: 'slam' | 'r3' | 'lingbot',
     r3Options?: { frame_stride?: number; max_frames?: number; ckpt?: string; size?: number; mode?: string },
-    forceReprocess: boolean = false,
-    queueOptions?: { queue_id?: string; sequence_index?: number },
+    forceReprocess: boolean = false
   ): Promise<VideoAnalysisResult> {
     const body: Record<string, unknown> = {
       video_id: videoId,
@@ -371,12 +369,6 @@ export class ApiClient {
       analysis_method: analysisMethod || 'slam',
       force_reprocess: forceReprocess,
     };
-    if (queueOptions?.queue_id) {
-      body.queue_id = queueOptions.queue_id;
-      if (typeof queueOptions.sequence_index === "number") {
-        body.sequence_index = queueOptions.sequence_index;
-      }
-    }
     if (analysisMethod === 'r3') {
       body.frame_stride = r3Options?.frame_stride ?? 3;
       body.max_frames = r3Options?.max_frames ?? 2000;
@@ -390,20 +382,11 @@ export class ApiClient {
       body.lingbot_mask_sky = false;
     }
 
-    const analyzeInit: RequestInit = {
+    const response = await fetchWithTransientRetry(`${this.baseUrl}/api/analyze-video-by-id`, {
       method: 'POST',
       headers: clientHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(body),
-    };
-    const timeoutMs = isDesktopClient() ? 60_000 : 180_000;
-    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-      analyzeInit.signal = AbortSignal.timeout(timeoutMs);
-    }
-    const response = await fetchWithTransientRetry(
-      `${this.baseUrl}/api/analyze-video-by-id`,
-      analyzeInit,
-      isDesktopClient() ? 2 : 1,
-    );
+    }, isDesktopClient() ? 5 : 1);
 
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));

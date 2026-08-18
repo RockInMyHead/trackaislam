@@ -1,9 +1,5 @@
 const { contextBridge, shell, clipboard, ipcRenderer } = require('electron');
 
-// Sandboxed Electron preload scripts cannot require local CommonJS modules.
-// Keep this value aligned with electron/server.json and serverConfig.cjs.
-const serverUrl = 'http://159.194.202.216';
-
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   versions: process.versions,
@@ -11,8 +7,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
 contextBridge.exposeInMainWorld('trackai', {
   isDesktop: true,
-  version: process.env.npm_package_version || '1.18.19',
-  serverUrl,
+  version: process.env.npm_package_version || '1.18.9',
+  serverUrl: 'http://93.189.231.189',
   processing: {
     resolveMode: () => ipcRenderer.invoke('processing:resolve-mode'),
   },
@@ -48,7 +44,6 @@ contextBridge.exposeInMainWorld('trackai', {
     scanNow: (options) => ipcRenderer.invoke('camera-import:scan-now', options),
     cancel: () => ipcRenderer.invoke('camera-import:cancel'),
     resetImportedState: () => ipcRenderer.invoke('camera-import:reset-imported-state'),
-    notifyProcessed: (videoId) => ipcRenderer.invoke('camera-import:notify-processed', videoId),
     getStatus: () => ipcRenderer.invoke('camera-import:get-status'),
     onStatus: (callback) => {
       const listener = (_event, payload) => callback(payload);

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "python": "3.11",
+  "architecture": "x64",
+  "torch": "2.10.0+cu126",
+  "cuda_runtime": "12.6",
+  "minimum_nvidia_driver_windows": "560.76",
+  "minimum_vram_mb": 15000,
+  "gpu_profile": "rtx4060ti-16gb",
+  "gpu_name_pattern": "RTX 4060 Ti",
+  "compute_capability": "8.9",
+  "inference_size": 336,
+  "target_fps": 6,
+  "max_keyframes": 72,
+  "local_only": true,
+  "weight": "R3/ckpt/r3_long.safetensors",
+  "complete": false
+}

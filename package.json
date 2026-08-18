@@ -1,7 +1,7 @@
 {
   "name": "trackai",
   "private": true,
-  "version": "1.18.23",
+  "version": "1.18.15-local.4060ti",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,7 @@
     "build:desktop": "vite build --mode desktop && npx electron-builder",
     "validate:windows-gpu-runtime": "node scripts/validate-windows-gpu-runtime.cjs",
     "build:desktop:win": "npm run validate:windows-gpu-runtime && vite build --mode desktop && npx electron-builder --win --x64",
-    "build:desktop:win:online": "vite build --mode desktop && npx electron-builder --win --x64 --config scripts/electron-builder.online.cjs",
+    "build:desktop:win:4060ti": "npm run validate:windows-gpu-runtime && vite build --mode desktop && npx electron-builder --win --x64 --config scripts/electron-builder.rtx4060ti.cjs",
     "build:desktop:mac": "vite build --mode desktop && npx electron-builder --mac --universal",
     "preview": "vite preview",
     "lint": "eslint .",
@@ -102,10 +102,6 @@
       {
         "from": "node_modules/ffmpeg-static/ffmpeg.exe",
         "to": "ffmpeg/ffmpeg.exe"
-      },
-      {
-        "from": "electron/server.json",
-        "to": "server.json"
       },
       {
         "from": "windows-runtime/dist",
