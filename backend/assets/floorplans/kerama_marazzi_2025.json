@@ -1,0 +1,87 @@
+{
+  "map_id": "kerama_marazzi_2025",
+  "width": 5298,
+  "height": 3743,
+  "meters_per_pixel": 0.049629166698546515,
+  "scale_calibration": {
+    "source": "office_area",
+    "office_area_m2": 10,
+    "office_interior_bbox_pixels": [
+      2190,
+      662,
+      2260,
+      720
+    ],
+    "office_pixel_area": 4060
+  },
+  "grid_cell_pixels": 4,
+  "person_radius_meters": 0.18,
+  "walking_speed_mps": 1.2,
+  "default_start_anchor": {
+    "source": "operator_admin_anchor_percent_v7",
+    "reference_pixels": [
+      2219.862,
+      677.483
+    ],
+    "direction_pixels": [
+      1997.346,
+      699.941
+    ],
+    "coordinate_system": "plan_percent",
+    "reference_percent": [
+      41.9,
+      18.1
+    ],
+    "direction_percent": [
+      37.7,
+      18.7
+    ],
+    "trajectory_points_used": false
+  },
+  "obstacle_mask_file": "kerama_marazzi_2025_obstacles.png",
+  "obstacle_mask_sha256": "986fc267622c9aadf387d3e2cb727721935e633f9dd7b6dda38f52696156a106",
+  "support_mask_file": "kerama_marazzi_2025_support.png",
+  "support_mask_sha256": "cb8f0e32afa6b7f02a9582d8b2a754427c47fb787489afbd3f2f0a499389e564",
+  "topology_graph_file": "kerama_marazzi_2025.topology-graph.v1.json",
+  "topology_graph_sha256": "84ee2f42fe1e42a65d317a434355a2649081912eb484c6b21d23d0d592ccdd83",
+  "support_mask_generation": {
+    "method": "positive_green_corridors_only",
+    "ink_threshold": 242,
+    "barrier_dilation_pixels": 2,
+    "coverage_ratio": 0.05659478415327083,
+    "green_corridor_margin_pixels": 24
+  },
+  "source_pdf_sha256": "b35db14b1f3a647975d14677f74c586d7cb08b89879de6eab7d21aec294fc1e6",
+  "mask_pdf_sha256": "3b30e218ac20b91c356d32d71317e32966205cc6a96020b5c10b85cea30d390d",
+  "mask_input_mode": "semantic_red_green_pdf",
+  "display_image_sha256": "474e51ad2d79cd12aaba9db2dde044369b7e03a4975ebda63fd9e2b57df5e4f2",
+  "source_pdf": "kerama-marazzi-2025.pdf",
+  "display_image": "kerama-marazzi-2025.png",
+  "annotation_component_count": 97,
+  "annotation_pixel_count": 18608336,
+  "obstacle_annotation": {
+    "method": "semantic_red_mask",
+    "boundary_cleanup_pixels": 2,
+    "physical_person_halo_applied_by_engine": true,
+    "remaining_red_is_absolute": true,
+    "overlap_policy": "red_obstacles_have_absolute_precedence",
+    "route_specific_overrides": false
+  },
+  "walkable_annotation": {
+    "method": "semantic_green_mask",
+    "component_count": 6,
+    "pixel_count": 930762,
+    "support_pixels_added": 1178625,
+    "closing_pixels": 10,
+    "opening_pixels": 3,
+    "dilation_pixels": 6,
+    "red_obstacles_take_precedence": true,
+    "precedence": "red_obstacles_over_positive_green",
+    "reconciliation": "absolute_red_priority_v2",
+    "route_specific_overrides": false
+  },
+  "reference_mask": {
+    "method": "none",
+    "route_specific_overrides": false
+  }
+}
