@@ -115,6 +115,7 @@ jobs:
           Get-Content "release\windows-build.json"
 
       - name: Upload full Windows installer
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: TrackAI-Local-RTX4060Ti-${{ github.run_number }}
