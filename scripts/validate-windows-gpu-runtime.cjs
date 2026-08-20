@@ -18,7 +18,7 @@ if (missing.length) {
   for (const item of missing) console.error(` - ${item}`);
   process.exit(1);
 }
-const manifest = JSON.parse(fs.readFileSync(path.join(root, 'runtime-manifest.json'), 'utf8'));
+const manifest = JSON.parse(fs.readFileSync(path.join(root, 'runtime-manifest.json'), 'utf8').replace(/^\uFEFF/, ''));
 if (!manifest.complete) process.exitCode = 1;
 const weightBytes = fs.statSync(path.join(root, 'R3/ckpt/r3_long.safetensors')).size;
 if (weightBytes < 1_000_000_000) process.exitCode = 1;

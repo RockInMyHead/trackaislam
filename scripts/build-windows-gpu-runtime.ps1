@@ -22,13 +22,30 @@ Invoke-WebRequest "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $vcR
 Copy-Item $vcRedist (Join-Path $outputPath "prerequisites\vc_redist.x64.exe")
 Expand-Archive $pythonZip -DestinationPath (Join-Path $outputPath "python")
 $pth = Get-ChildItem (Join-Path $outputPath "python") -Filter "python*._pth" | Select-Object -First 1
-(Get-Content $pth.FullName) -replace '^#import site$', 'import site' | Set-Content $pth.FullName
+$pthLines = @(Get-Content $pth.FullName) | ForEach-Object { $_ -replace '^#import site$', 'import site' }
+foreach ($extraPath in @('..\backend', '..\R3')) {
+  if ($pthLines -notcontains $extraPath) { $pthLines += $extraPath }
+}
+$pthLines | Set-Content $pth.FullName
 Invoke-WebRequest "https://bootstrap.pypa.io/get-pip.py" -OutFile $getPip
 $python = Join-Path $outputPath "python\python.exe"
-& $python $getPip --no-warn-script-location
-& $python -m pip install --no-cache-dir torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu126
-& $python -m pip install --no-cache-dir xformers==0.0.35 --index-url https://download.pytorch.org/whl/cu126
-& $python -m pip install --no-cache-dir -r (Join-Path $root "windows-runtime\requirements-windows.txt") --extra-index-url https://download.pytorch.org/whl/cu126
+function Invoke-RuntimePython {
+  param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Args)
+  $previousPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $python @Args
+    if ($LASTEXITCODE -ne 0) {
+      throw ("python command failed with exit code {0}: {1}" -f $LASTEXITCODE, ($Args -join ' '))
+    }
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
+}
+Invoke-RuntimePython $getPip --no-warn-script-location
+Invoke-RuntimePython -m pip install --no-cache-dir torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu126
+Invoke-RuntimePython -m pip install --no-cache-dir xformers==0.0.35 --index-url https://download.pytorch.org/whl/cu126
+Invoke-RuntimePython -m pip install --no-cache-dir -r (Join-Path $root "windows-runtime\requirements-windows.txt") --extra-index-url https://download.pytorch.org/whl/cu126
 robocopy $R3Source (Join-Path $outputPath "R3") /E /XD .git ckpt outputs __pycache__ | Out-Null
 if ($LASTEXITCODE -gt 7) { throw "R3 copy failed: $LASTEXITCODE" }
 Copy-Item $R3LongWeight (Join-Path $outputPath "R3\ckpt\r3_long.safetensors")
@@ -54,6 +71,6 @@ $manifest | Add-Member -NotePropertyName external_prerequisites -NotePropertyVal
     url = "https://www.nvidia.com/Download/index.aspx"
   }
 )
-$manifest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath "runtime-manifest.json") -Encoding UTF8
+$manifest | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $outputPath "runtime-manifest.json") -Encoding utf8NoBOM
 & $python -c "import torch, fastapi, cv2, xformers; assert torch.__version__.startswith('2.10.0'); assert torch.version.cuda; print(torch.__version__, torch.version.cuda, xformers.__version__)"
 Write-Host "Windows GPU runtime ready: $outputPath"

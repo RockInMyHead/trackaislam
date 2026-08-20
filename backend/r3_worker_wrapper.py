@@ -15,6 +15,10 @@ from __future__ import annotations
 import os, sys, json, time, shutil, subprocess, tempfile, math, threading
 from pathlib import Path
 
+_BACKEND_DIR = Path(__file__).resolve().parent
+if str(_BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(_BACKEND_DIR))
+
 try:
     from r3_pointcloud import build_sampled_pointcloud
 except ImportError:  # pragma: no cover - package-style startup
