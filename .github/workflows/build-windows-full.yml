@@ -121,6 +121,7 @@ jobs:
           name: TrackAI-Local-RTX4060Ti-${{ github.run_number }}
           path: |
             release/TrackAI-Local-RTX4060Ti-Setup-*.exe
+            release/*-win.zip
             release/windows-build.json
           if-no-files-found: error
           compression-level: 0
