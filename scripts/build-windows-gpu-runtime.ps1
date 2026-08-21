@@ -10,6 +10,22 @@ $outputPath = Join-Path $root $Output
 $pythonZip = Join-Path $env:TEMP "python-$PythonVersion-embed-amd64.zip"
 $getPip = Join-Path $env:TEMP "get-pip.py"
 $vcRedist = Join-Path $env:TEMP "vc_redist.x64.exe"
+function Invoke-WebRequestWithRetry {
+  param(
+    [Parameter(Mandatory = $true)][string]$Uri,
+    [Parameter(Mandatory = $true)][string]$OutFile,
+    [int]$MaxAttempts = 5
+  )
+  for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+    try {
+      Invoke-WebRequest $Uri -OutFile $OutFile
+      return
+    } catch {
+      if ($attempt -eq $MaxAttempts) { throw }
+      Start-Sleep -Seconds (5 * $attempt)
+    }
+  }
+}
 if (Test-Path $outputPath) { Remove-Item -Recurse -Force $outputPath }
 New-Item -ItemType Directory -Force `
   $outputPath, `
@@ -17,8 +33,8 @@ New-Item -ItemType Directory -Force `
   (Join-Path $outputPath "R3\ckpt"), `
   (Join-Path $outputPath "backend"), `
   (Join-Path $outputPath "prerequisites") | Out-Null
-Invoke-WebRequest "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip" -OutFile $pythonZip
-Invoke-WebRequest "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $vcRedist
+Invoke-WebRequestWithRetry "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-embed-amd64.zip" $pythonZip
+Invoke-WebRequestWithRetry "https://aka.ms/vs/17/release/vc_redist.x64.exe" $vcRedist
 Copy-Item $vcRedist (Join-Path $outputPath "prerequisites\vc_redist.x64.exe")
 Expand-Archive $pythonZip -DestinationPath (Join-Path $outputPath "python")
 $pth = Get-ChildItem (Join-Path $outputPath "python") -Filter "python*._pth" | Select-Object -First 1
@@ -27,7 +43,7 @@ foreach ($extraPath in @('..\backend', '..\R3')) {
   if ($pthLines -notcontains $extraPath) { $pthLines += $extraPath }
 }
 $pthLines | Set-Content $pth.FullName
-Invoke-WebRequest "https://bootstrap.pypa.io/get-pip.py" -OutFile $getPip
+Invoke-WebRequestWithRetry "https://bootstrap.pypa.io/get-pip.py" $getPip
 $python = Join-Path $outputPath "python\python.exe"
 function Invoke-RuntimePython {
   param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Args)
