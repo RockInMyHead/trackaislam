@@ -59,7 +59,7 @@ jobs:
             -R3Source "$env:RUNNER_TEMP\R3" `
             -R3LongWeight "$env:RUNNER_TEMP\r3_long.safetensors"
 
-      - name: Build RTX 4060 Ti local Windows installer
+      - name: Build RTX 4060 Ti local Windows portable bundle
         run: npm run build:desktop:win:4060ti
 
       - name: Launch packaged desktop application
@@ -76,7 +76,7 @@ jobs:
           }
           Stop-Process -Id $process.Id -Force
 
-      - name: Verify installer
+      - name: Verify portable bundle
         shell: pwsh
         run: |
           $bundledWeight = "release\win-unpacked\resources\local-gpu\R3\ckpt\r3_long.safetensors"
@@ -96,16 +96,16 @@ jobs:
           if ($runtimeBytes -lt 3500000000) {
             throw "Bundled GPU runtime is unexpectedly small: $runtimeBytes bytes"
           }
-          $installer = Get-ChildItem release -Filter "TrackAI-Local-RTX4060Ti-Setup-*.exe" |
+          $portable = Get-ChildItem release -Filter "TrackAI-Local-RTX4060Ti-Portable-*.zip" |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
-          if (-not $installer) {
-            throw "Windows installer was not created"
+          if (-not $portable) {
+            throw "Windows portable bundle was not created"
           }
-          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          $hash = (Get-FileHash $portable.FullName -Algorithm SHA256).Hash.ToLower()
           @{
-            file = $installer.Name
-            bytes = $installer.Length
+            file = $portable.Name
+            bytes = $portable.Length
             sha256 = $hash
             commit = "${{ github.sha }}"
             bundled_weight_bytes = $weightBytes
@@ -114,14 +114,13 @@ jobs:
           } | ConvertTo-Json | Set-Content "release\windows-build.json" -Encoding UTF8
           Get-Content "release\windows-build.json"
 
-      - name: Upload full Windows installer
+      - name: Upload Windows portable bundle
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: TrackAI-Local-RTX4060Ti-${{ github.run_number }}
           path: |
-            release/TrackAI-Local-RTX4060Ti-Setup-*.exe
-            release/*-win.zip
+            release/TrackAI-Local-RTX4060Ti-Portable-*.zip
             release/windows-build.json
           if-no-files-found: error
           compression-level: 0
