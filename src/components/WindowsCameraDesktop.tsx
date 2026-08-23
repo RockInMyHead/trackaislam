@@ -1,7 +1,8 @@
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import TrajectoryMap, { type TrajectoryData, type TurnPoint } from "@/components/TrajectoryMap";
-import { apiClient, type VideoAnalysisResult, type VideoListItem } from "@/lib/api";
+import { apiClient, setDesktopApiOverrides, type VideoAnalysisResult, type VideoListItem } from "@/lib/api";
 import { getCameraImportAPI, type CameraImportedVideo, type CameraImportProgress } from "@/lib/cameraImport";
 import { Camera, ChevronDown, Download, History, Loader2, MapPinned, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -11,7 +12,8 @@ const CAMERA_OWNER = "Экшен-камера";
 
 type DesktopState = "ready" | "looking" | "copying" | "processing" | "done" | "needs_camera" | "error";
 type ProcessingMode = "online" | "local_gpu" | "local_cpu";
-type ProcessingResolution = Awaited<ReturnType<NonNullable<Window["trackai"]>["processing"]["resolveMode"]>>;
+type ProcessingResolution = ProcessingModeResolution;
+type UserProcessingModeId = "mode1" | "mode2" | "mode3";
 type PlanPoint = { x: number; y: number };
 type VideoProcessingProgress = {
   videoId: string;
@@ -102,6 +104,13 @@ export default function WindowsCameraDesktop() {
   const [trajectories, setTrajectories] = useState<TrajectoryData[]>([]);
   const [stats, setStats] = useState<Record<string, unknown>>({});
   const [processingStatus, setProcessingStatus] = useState<ProcessingResolution | null>(null);
+  const [selectedModeId, setSelectedModeId] = useState<UserProcessingModeId>("mode2");
+  const [availableModes, setAvailableModes] = useState<Array<{ id: UserProcessingModeId; label: string }>>([
+    { id: "mode1", label: "Режим 1" },
+    { id: "mode2", label: "Режим 2" },
+    { id: "mode3", label: "Режим 3" },
+  ]);
+  const [modeChanging, setModeChanging] = useState(false);
   const [processingProgress, setProcessingProgress] = useState<VideoProcessingProgress[]>([]);
   const [referencePoint, setReferencePoint] = useState<PlanPoint | null>(null);
   const [directionPoint, setDirectionPoint] = useState<PlanPoint | null>(null);
@@ -143,18 +152,36 @@ export default function WindowsCameraDesktop() {
     }
   }, []);
 
-  const resolveProcessingMode = useCallback(async () => {
-    const bridge = getDesktopBridge();
-    const next = await bridge?.processing?.resolveMode?.();
-    const mode: ProcessingMode = next?.mode === "local_gpu"
+  const applyProcessingResolution = useCallback((next: ProcessingResolution | null | undefined) => {
+    if (!next) return "online" as ProcessingMode;
+    const mode: ProcessingMode = next.mode === "local_gpu"
       ? "local_gpu"
-      : next?.mode === "local_cpu"
+      : next.mode === "local_cpu"
         ? "local_cpu"
         : "online";
     processingModeRef.current = mode;
-    if (next) setProcessingStatus(next);
+    if (next.selectedModeId) {
+      setSelectedModeId(next.selectedModeId);
+    }
+    setProcessingStatus(next);
+    if (mode === "online") {
+      setDesktopApiOverrides({
+        serverUrl: next.serverUrl || null,
+        gpuProfile: next.gpuProfile || null,
+      });
+      apiClient.setBaseUrl(next.serverUrl || null);
+    } else {
+      setDesktopApiOverrides({ serverUrl: null, gpuProfile: null });
+      apiClient.setBaseUrl(null);
+    }
     return mode;
   }, []);
+
+  const resolveProcessingMode = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    const next = await bridge?.processing?.resolveMode?.();
+    return applyProcessingResolution(next);
+  }, [applyProcessingResolution]);
 
   const runtimeNotice = useMemo(() => {
     if (!processingStatus || (processingStatus.mode === "local_gpu" && processingStatus.ready !== false)) return null;
@@ -177,10 +204,16 @@ export default function WindowsCameraDesktop() {
         driverUrl: processingStatus.localGpuDetails?.driverUrl,
       };
     }
-    if (processingStatus.localOnly) {
+    if (processingStatus.localOnly && processingStatus.selectedModeId === "mode2") {
       return {
         title: "Локальная GPU-обработка не запустилась.",
-        detail: `Причина: ${reason || "worker_start_failed"}. Онлайн-обработка в этой сборке отключена.`,
+        detail: `Причина: ${reason || "worker_start_failed"}. Переключитесь на Режим 1 или Режим 3 для серверной обработки.`,
+      };
+    }
+    if (processingStatus.selectedModeId === "mode2") {
+      return {
+        title: "Локальная GPU-обработка не запустилась.",
+        detail: `Причина: ${reason || "worker_start_failed"}.`,
       };
     }
     return null;
@@ -209,9 +242,35 @@ export default function WindowsCameraDesktop() {
     }
   }, [hydrateCompletedVideo]);
 
+  const handleModeChange = useCallback(async (modeId: UserProcessingModeId) => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.processing?.setSelectedMode) return;
+    setModeChanging(true);
+    try {
+      const next = await bridge.processing.setSelectedMode(modeId);
+      applyProcessingResolution(next);
+      await refreshHistory();
+      toast.success(`Выбран ${next.label}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось переключить режим");
+    } finally {
+      setModeChanging(false);
+    }
+  }, [applyProcessingResolution, refreshHistory]);
+
   useEffect(() => {
+    const bridge = getDesktopBridge();
+    void bridge?.processing?.listModes?.().then((modes) => {
+      if (modes?.length) {
+        setAvailableModes(modes as Array<{ id: UserProcessingModeId; label: string }>);
+      }
+    });
+    const unsubscribe = bridge?.processing?.onModeChanged?.((payload) => {
+      applyProcessingResolution(payload);
+    });
     void resolveProcessingMode().then(() => refreshHistory());
-  }, [refreshHistory, resolveProcessingMode]);
+    return () => unsubscribe?.();
+  }, [applyProcessingResolution, refreshHistory, resolveProcessingMode]);
 
   useEffect(() => {
     const unsubscribe = getDesktopBridge()?.localCpu?.onProgress?.((payload) => {
@@ -646,6 +705,16 @@ export default function WindowsCameraDesktop() {
       <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-slate-50 px-6">
         <div className="flex items-center gap-3 font-semibold tracking-tight"><MapPinned className="h-5 w-5 text-teal-700" />TrackAI</div>
         <div className="flex items-center gap-2">
+          <Select value={selectedModeId} onValueChange={(value) => void handleModeChange(value as UserProcessingModeId)} disabled={modeChanging || busy}>
+            <SelectTrigger className="h-10 w-[160px] border-slate-300 bg-white text-slate-800">
+              <SelectValue placeholder="Режим" />
+            </SelectTrigger>
+            <SelectContent>
+              {availableModes.map((mode) => (
+                <SelectItem key={mode.id} value={mode.id}>{mode.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button variant="outline" className="gap-2 border-slate-300 bg-white text-slate-700 hover:bg-slate-200 hover:text-slate-950" disabled={logsDownloading} onClick={() => void downloadLogs()}>
             {logsDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             СКАЧАТЬ ЛОГИ

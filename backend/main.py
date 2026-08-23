@@ -83,6 +83,7 @@ BATCH_WAIT_SECONDS = 1  # минимальная задержка — обраб
 
 # GPU Worker — тяжёлый CV-пайплайн вынесен на отдельный сервер с RTX 3090
 GPU_WORKER_URL = os.getenv("GPU_WORKER_URL", "http://79.137.227.106:8003")
+GPU_WORKER_URL_4090 = os.getenv("GPU_WORKER_URL_4090", GPU_WORKER_URL)
 LINGBOT_WORKER_URL = os.getenv("LINGBOT_WORKER_URL", "http://79.137.227.106:8004")
 LINGBOT_FUSION_ENABLED = os.getenv("LINGBOT_FUSION_ENABLED", "true").strip().lower() in {
     "1", "true", "yes", "on",
@@ -92,6 +93,38 @@ LINGBOT_FUSION_KEYFRAME_INTERVAL = int(os.getenv("LINGBOT_FUSION_KEYFRAME_INTERV
 LINGBOT_FUSION_TIMEOUT_SECONDS = int(
     os.getenv("LINGBOT_FUSION_TIMEOUT_SECONDS", str(3 * 60 * 60))
 )
+
+GPU_PROFILE_4090_ALIASES = {"4090", "rtx4090", "rtx4090ti", "mode3"}
+
+
+def _normalize_gpu_profile(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _gpu_worker_url_for_profile(profile: Any) -> str:
+    normalized = _normalize_gpu_profile(profile)
+    if normalized in GPU_PROFILE_4090_ALIASES:
+        return GPU_WORKER_URL_4090
+    return GPU_WORKER_URL
+
+
+def _gpu_worker_url_for_video(video_id: str) -> str:
+    status = processing_status.get(video_id) or {}
+    stored = status.get("gpu_worker_url")
+    if isinstance(stored, str) and stored.strip():
+        return stored
+    return _gpu_worker_url_for_profile(status.get("gpu_profile"))
+
+
+def _remember_gpu_profile(video_id: str, profile: Any, request: Optional["Request"] = None) -> str:
+    resolved_profile = profile or (request.headers.get("X-TrackAI-GPU-Profile") if request else None)
+    worker_url = _gpu_worker_url_for_profile(resolved_profile)
+    if video_id not in processing_status:
+        processing_status[video_id] = {}
+    if resolved_profile:
+        processing_status[video_id]["gpu_profile"] = _normalize_gpu_profile(resolved_profile)
+    processing_status[video_id]["gpu_worker_url"] = worker_url
+    return worker_url
 
 #
 # Helper: safely convert numpy/scipy types to plain JSON-serializable objects
@@ -3605,7 +3638,8 @@ async def process_video_background(
 
 async def _clear_r3_live_artifacts(video_id: str) -> bool:
     """Delete previous R³ camera poses on the GPU so live UI cannot show a stale run."""
-    gpu_url = f"{GPU_WORKER_URL}/api/r3-reset-output/{video_id}"
+    gpu_worker_url = _gpu_worker_url_for_video(video_id)
+    gpu_url = f"{gpu_worker_url}/api/r3-reset-output/{video_id}"
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(
@@ -3684,7 +3718,8 @@ async def process_video_r3_background(
         # Drop any previous analysis payload so /api/status stays JSON-safe
         # while this long GPU upload/inference is in flight.
         processing_status[video_id].pop("result", None)
-        logger.info(f"[{video_id}] Sending to GPU Worker R³ at {GPU_WORKER_URL}")
+        gpu_worker_url = _gpu_worker_url_for_video(video_id)
+        logger.info(f"[{video_id}] Sending to GPU Worker R³ at {gpu_worker_url}")
         timeout_sec = 7200
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_sec)) as session:
             params = {
@@ -3718,7 +3753,7 @@ async def process_video_r3_background(
                     # ─── Видео есть локально — отправляем файл ──────────
                     logger.info(f"[{video_id}] Sending local file to GPU Worker R³: {video_path.name}")
                     async with session.post(
-                        f"{GPU_WORKER_URL}/api/r3-process-video-raw/{video_id}",
+                        f"{gpu_worker_url}/api/r3-process-video-raw/{video_id}",
                         params=params,
                         data=open(video_path, 'rb'),
                     ) as resp:
@@ -3731,7 +3766,7 @@ async def process_video_r3_background(
                     logger.info(f"[{video_id}] Video already on GPU, triggering R³ processing")
                     params['use_uploaded'] = 'true'
                     async with session.post(
-                        f"{GPU_WORKER_URL}/api/r3-process-video-raw/{video_id}",
+                        f"{gpu_worker_url}/api/r3-process-video-raw/{video_id}",
                         params=params,
                         data=b'',  # empty body
                         headers={'Content-Length': '0'},
@@ -4002,6 +4037,7 @@ async def init_upload(request: Request) -> Dict[str, Any]:
 
         video_id = str(uuid.uuid4())
         video_filename = f"{video_id}_{filename}"
+        _remember_gpu_profile(video_id, body.get("gpu_profile"), request)
 
         # Регистрируем
         UPLOADED_VIDEOS[video_id] = video_filename
@@ -4604,6 +4640,7 @@ async def analyze_video_by_id(background_tasks: BackgroundTasks, request: Reques
         video_id = body.get("video_id")
         if not video_id:
             raise HTTPException(status_code=422, detail="Требуется video_id")
+        _remember_gpu_profile(str(video_id), body.get("gpu_profile"), request)
         scale_factor = float(body.get("scale_factor", 12.306))
         stabilize = body.get("stabilize", True)
         original_filename = body.get("original_filename", "video")

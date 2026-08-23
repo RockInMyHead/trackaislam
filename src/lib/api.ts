@@ -1,5 +1,18 @@
 // API client for TrackAI backend
+let desktopServerUrlOverride: string | null = null;
+let desktopGpuProfileOverride: string | null = null;
+
+export function setDesktopApiOverrides(overrides: { serverUrl?: string | null; gpuProfile?: string | null } = {}) {
+  if (overrides.serverUrl !== undefined) {
+    desktopServerUrlOverride = overrides.serverUrl;
+  }
+  if (overrides.gpuProfile !== undefined) {
+    desktopGpuProfileOverride = overrides.gpuProfile;
+  }
+}
+
 function getRuntimeApiBaseUrl(): string {
+  if (desktopServerUrlOverride) return desktopServerUrlOverride;
   if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
   if (typeof window !== 'undefined') {
     const desktopUrl = (window as unknown as { trackai?: { serverUrl?: string } }).trackai?.serverUrl;
@@ -8,7 +21,9 @@ function getRuntimeApiBaseUrl(): string {
   return '';
 }
 
-const API_BASE_URL = getRuntimeApiBaseUrl();
+function resolveApiBaseUrl(): string {
+  return getRuntimeApiBaseUrl();
+}
 
 async function agentFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   return globalThis.fetch(input, init);
@@ -59,6 +74,7 @@ function clientHeaders(extra?: Record<string, string>): Record<string, string> {
   return {
     ...(extra || {}),
     ...(isDesktopClient() ? { 'X-TrackAI-Client': 'desktop' } : {}),
+    ...(desktopGpuProfileOverride ? { 'X-TrackAI-GPU-Profile': desktopGpuProfileOverride } : {}),
   };
 }
 
@@ -267,10 +283,18 @@ export interface ManualTrajectoryResponse {
 }
 
 export class ApiClient {
-  private baseUrl: string;
+  private storedBaseUrl: string | null = null;
 
-  constructor(baseUrl: string = API_BASE_URL) {
-    this.baseUrl = baseUrl;
+  constructor(baseUrl?: string) {
+    if (baseUrl) this.storedBaseUrl = baseUrl;
+  }
+
+  setBaseUrl(baseUrl: string | null) {
+    this.storedBaseUrl = baseUrl;
+  }
+
+  private get baseUrl(): string {
+    return this.storedBaseUrl || resolveApiBaseUrl();
   }
 
   /** Загрузить видео на сервер (без анализа). Таймаут 2 часа для больших файлов. */
@@ -369,6 +393,9 @@ export class ApiClient {
       analysis_method: analysisMethod || 'slam',
       force_reprocess: forceReprocess,
     };
+    if (desktopGpuProfileOverride) {
+      body.gpu_profile = desktopGpuProfileOverride;
+    }
     if (analysisMethod === 'r3') {
       body.frame_stride = r3Options?.frame_stride ?? 3;
       body.max_frames = r3Options?.max_frames ?? 2000;

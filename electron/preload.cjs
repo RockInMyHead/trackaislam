@@ -10,7 +10,17 @@ contextBridge.exposeInMainWorld('trackai', {
   version: process.env.npm_package_version || '1.18.9',
   serverUrl: 'http://93.189.231.189',
   processing: {
+    listModes: () => ipcRenderer.invoke('processing:list-modes'),
+    getSelectedMode: () => ipcRenderer.invoke('processing:get-selected-mode'),
+    setSelectedMode: (modeId) => ipcRenderer.invoke('processing:set-selected-mode', modeId),
+    getServerUrl: () => ipcRenderer.invoke('processing:get-server-url'),
+    getGpuProfile: () => ipcRenderer.invoke('processing:get-gpu-profile'),
     resolveMode: () => ipcRenderer.invoke('processing:resolve-mode'),
+    onModeChanged: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('processing:mode-changed', listener);
+      return () => ipcRenderer.removeListener('processing:mode-changed', listener);
+    },
   },
   logs: {
     download: () => ipcRenderer.invoke('logs:download'),

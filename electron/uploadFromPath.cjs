@@ -49,18 +49,23 @@ async function withUploadRetry(label, operation, { signal, attempts = 4 } = {}) 
   throw lastError;
 }
 
-async function initUpload(serverUrl, filename, employeeName, signal, analysisContext = null) {
+async function initUpload(serverUrl, filename, employeeName, signal, analysisContext = null, gpuProfile = null) {
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-TrackAI-Client': 'desktop',
+  };
+  if (gpuProfile) {
+    headers['X-TrackAI-GPU-Profile'] = gpuProfile;
+  }
   const response = await fetch(`${serverUrl}/api/init-upload`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-TrackAI-Client': 'desktop',
-    },
+    headers,
     body: JSON.stringify({
       filename,
       employee_name: employeeName || null,
       client_source: 'camera_auto',
       map_context: analysisContext || null,
+      gpu_profile: gpuProfile || null,
     }),
     signal,
   });
@@ -77,7 +82,7 @@ async function initUpload(serverUrl, filename, employeeName, signal, analysisCon
   return payload;
 }
 
-async function uploadVideoStream(serverUrl, videoId, filePath, onProgress, signal) {
+async function uploadVideoStream(serverUrl, videoId, filePath, onProgress, signal, gpuProfile = null) {
   const stat = await fs.promises.stat(filePath);
   const totalBytes = stat.size;
   let uploadedBytes = 0;
@@ -101,6 +106,7 @@ async function uploadVideoStream(serverUrl, videoId, filePath, onProgress, signa
         'Content-Type': 'application/octet-stream',
         'Content-Length': String(totalBytes),
         'X-TrackAI-Client': 'desktop',
+        ...(gpuProfile ? { 'X-TrackAI-GPU-Profile': gpuProfile } : {}),
       },
       body: webStream,
       duplex: 'half',
@@ -125,16 +131,17 @@ async function uploadFileFromPath({
   onProgress,
   signal,
   analysisContext,
+  gpuProfile,
 }) {
   const filename = path.basename(filePath);
   const init = await withUploadRetry(
     'Init upload',
-    () => initUpload(serverUrl, filename, employeeName, signal, analysisContext),
+    () => initUpload(serverUrl, filename, employeeName, signal, analysisContext, gpuProfile),
     { signal, attempts: 3 },
   );
   const uploaded = await withUploadRetry(
     'Video upload',
-    () => uploadVideoStream(serverUrl, init.video_id, filePath, onProgress, signal),
+    () => uploadVideoStream(serverUrl, init.video_id, filePath, onProgress, signal, gpuProfile),
     { signal, attempts: 5 },
   );
   return {

@@ -5,16 +5,17 @@ const { createDesktopLogService } = require('./desktopLogs.cjs');
 const localCpuTracker = require('./localCpuTracker.cjs');
 const localGpuRuntime = require('./localGpuRuntime.cjs');
 const adminMirror = require('./adminMirror.cjs');
+const { createProcessingModeManager } = require('./processingModeManager.cjs');
 const packageMetadata = require('../package.json');
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-const APP_URL = 'http://93.189.231.189';
-const DESKTOP_APP_URL = `${APP_URL}/trajectory?desktop=1`;
+const FALLBACK_APP_URL = 'http://93.189.231.189';
 const LOCAL_ONLY = process.env.TRACKAI_LOCAL_ONLY === '1' || packageMetadata.trackaiLocalOnly === true;
 
 let mainWindow = null;
 let cameraImportService = null;
 let desktopLogs = null;
+let processingModeManager = null;
 let processingMode = 'online';
 let processingModeDetails = {};
 
@@ -29,11 +30,29 @@ function broadcastToRenderer(channel, payload) {
   }
 }
 
+function getActiveAppUrl() {
+  return processingModeManager?.getActiveServerUrl?.() || FALLBACK_APP_URL;
+}
+
+function isInternalAppUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  if (url.startsWith('http://localhost:8081') || url.startsWith('file:')) return true;
+  const active = getActiveAppUrl();
+  if (url.startsWith(active)) return true;
+  return Object.values(processingModeManager?.MODE_DEFINITIONS || {}).some((mode) => (
+    mode.serverUrl && url.startsWith(mode.serverUrl)
+  ));
+}
+
 async function fetchDesktopJson(pathname) {
-  if (LOCAL_ONLY) throw new Error('Сетевая API отключена в полностью локальной сборке');
-  const response = await fetch(`${APP_URL}${pathname}`, {
+  if (!processingModeManager?.allowsNetwork?.()) {
+    throw new Error('Сетевая API недоступна в выбранном режиме обработки');
+  }
+  const serverUrl = getActiveAppUrl();
+  const response = await fetch(`${serverUrl}${pathname}`, {
     headers: {
       'X-TrackAI-Client': 'desktop',
+      'X-TrackAI-GPU-Profile': processingModeManager.getActiveGpuProfile(),
     },
   });
   if (!response.ok) {
@@ -45,11 +64,15 @@ async function fetchDesktopJson(pathname) {
 
 function setupCameraImport() {
   cameraImportService = createCameraImportService({
-    serverUrl: APP_URL,
+    serverUrl: getActiveAppUrl(),
     importFile: async (input) => {
-      if (processingMode === 'online') {
+      if (processingModeManager.usesRemoteProcessing()) {
         try {
-          return await require('./uploadFromPath.cjs').uploadFileFromPath({ serverUrl: APP_URL, ...input });
+          return await require('./uploadFromPath.cjs').uploadFileFromPath({
+            serverUrl: getActiveAppUrl(),
+            gpuProfile: processingModeManager.getActiveGpuProfile(),
+            ...input,
+          });
         } catch (error) {
           desktopLogs?.log('error', 'camera-import:online-upload-failed', {
             fileName: input.fileName,
@@ -59,9 +82,9 @@ function setupCameraImport() {
         }
       }
       const copied = await localCpuTracker.copyToLocal(input);
-      if (!LOCAL_ONLY) {
+      if (processingModeManager.allowsNetwork()) {
         adminMirror.enqueueVideo(copied);
-        void adminMirror.flush(APP_URL, (level, event, data) => desktopLogs?.log(level, event, data));
+        void adminMirror.flush(getActiveAppUrl(), (level, event, data) => desktopLogs?.log(level, event, data));
       }
       return copied;
     },
@@ -131,57 +154,77 @@ function setupCameraImport() {
     return fetchDesktopJson(`/api/processing-status/${encodeURIComponent(String(videoId))}`);
   });
 
-  ipcMain.handle('processing:resolve-mode', async () => {
-    const gpu = await localGpuRuntime.start((level, event, data) => desktopLogs?.log(level, event, data));
-    if (gpu.ready) {
+  ipcMain.handle('processing:list-modes', () => processingModeManager.listModes());
+  ipcMain.handle('processing:get-selected-mode', () => ({
+    selectedModeId: processingModeManager.getSelectedModeId(),
+    ...processingModeManager.getDefinition(),
+  }));
+  ipcMain.handle('processing:get-server-url', () => getActiveAppUrl());
+  ipcMain.handle('processing:get-gpu-profile', () => processingModeManager.getActiveGpuProfile());
+  ipcMain.handle('processing:set-selected-mode', async (_event, modeId) => {
+    const next = processingModeManager.setMode(String(modeId || '').trim());
+    processingMode = next.processingMode;
+    if (cameraImportService) {
+      cameraImportService.setServerUrl?.(getActiveAppUrl());
+    }
+    const details = await resolveProcessingModeDetails();
+    broadcastToRenderer('processing:mode-changed', details);
+    return details;
+  });
+
+  async function resolveProcessingModeDetails() {
+    const selected = processingModeManager.getDefinition();
+    if (selected.processingMode === 'local_gpu') {
+      const gpu = await localGpuRuntime.start((level, event, data) => desktopLogs?.log(level, event, data));
       processingMode = 'local_gpu';
       processingModeDetails = {
+        selectedModeId: selected.id,
         mode: processingMode,
-        label: 'Локально',
-        reason: null,
+        label: selected.label,
+        ready: gpu.ready,
+        reason: gpu.ready ? null : gpu.reason,
         gpu: gpu.gpu,
         minimumDriver: gpu.manifest?.minimum_nvidia_driver_windows,
         profile: gpu.manifest?.gpu_profile,
         localOnly: LOCAL_ONLY,
-      };
-      desktopLogs?.log('info', 'processing:mode-resolved', {
-        mode: processingMode,
-        gpu_memory_mb: gpu.gpu?.memoryMb,
-        cuda_runtime: gpu.health?.cuda_runtime,
-      });
-      return processingModeDetails;
-    }
-    if (LOCAL_ONLY) {
-      processingMode = 'local_gpu';
-      processingModeDetails = {
-        mode: processingMode,
-        label: 'Локально — RTX 4060 Ti',
-        ready: false,
-        reason: gpu.reason,
-        localOnly: true,
+        serverUrl: null,
+        gpuProfile: selected.gpuProfile,
         localGpuDetails: gpu,
+        localGpuReason: gpu.reason,
       };
-      desktopLogs?.log('error', 'processing:local-gpu-required', processingModeDetails);
+      if (!gpu.ready) {
+        desktopLogs?.log('warn', 'processing:local-gpu-unavailable', processingModeDetails);
+      } else {
+        desktopLogs?.log('info', 'processing:mode-resolved', {
+          selectedModeId: selected.id,
+          mode: processingMode,
+          gpu_memory_mb: gpu.gpu?.memoryMb,
+        });
+      }
       return processingModeDetails;
     }
+
     processingMode = 'online';
     processingModeDetails = {
+      selectedModeId: selected.id,
       mode: processingMode,
-      label: 'Серверная GPU',
-      reason: 'server_gpu_fallback',
+      label: selected.label,
+      ready: true,
+      reason: null,
+      serverUrl: getActiveAppUrl(),
+      gpuProfile: selected.gpuProfile,
+      localOnly: LOCAL_ONLY,
     };
-    desktopLogs?.log('info', 'processing:mode-resolved', {
-      ...processingModeDetails,
-      localGpuReason: gpu.reason,
-      localGpuRoot: gpu.root,
-    });
+    desktopLogs?.log('info', 'processing:mode-resolved', processingModeDetails);
     return processingModeDetails;
-  });
+  }
+
+  ipcMain.handle('processing:resolve-mode', async () => resolveProcessingModeDetails());
   ipcMain.handle('local-gpu:process', async (_event, video) => {
     const result = await localGpuRuntime.processVideo(video);
-    if (!LOCAL_ONLY) {
+    if (processingModeManager.allowsNetwork()) {
       adminMirror.enqueueResult(video.video_id, result.data);
-      void adminMirror.flush(APP_URL, (level, event, data) => desktopLogs?.log(level, event, data));
+      void adminMirror.flush(getActiveAppUrl(), (level, event, data) => desktopLogs?.log(level, event, data));
     }
     return result;
   });
@@ -195,9 +238,9 @@ function setupCameraImport() {
         ...progress,
       });
     });
-    if (!LOCAL_ONLY) {
+    if (processingModeManager.allowsNetwork()) {
       adminMirror.enqueueResult(video.video_id, result.data);
-      void adminMirror.flush(APP_URL, (level, event, data) => desktopLogs?.log(level, event, data));
+      void adminMirror.flush(getActiveAppUrl(), (level, event, data) => desktopLogs?.log(level, event, data));
     }
     return result;
   });
@@ -219,7 +262,7 @@ function createMenu() {
             title: 'TrackAI',
             message: `TrackAI Desktop v${app.getVersion()}`,
             detail: LOCAL_ONLY
-              ? 'Полностью локальный анализ: RTX 4060 Ti 16 GB → R³ → план Kerama Marazzi. Сетевые сервисы отключены.'
+              ? 'TrackAI Desktop: Режим 1 — сервер 3090, Режим 2 — локально RTX 4060 Ti, Режим 3 — удалённо 4090 Ti.'
               : 'Production-анализ: R³ → robust graph → scale-aware → LingBot → план Kerama Marazzi.',
           }),
         },
@@ -239,12 +282,12 @@ function createMenu() {
         { role: 'togglefullscreen', label: 'Полный экран' },
       ],
     },
-    ...(!LOCAL_ONLY ? [{
+    {
       label: 'Помощь',
       submenu: [
-        { label: 'Открыть TrackAI в браузере', click: () => shell.openExternal(APP_URL) },
+        { label: 'Открыть TrackAI в браузере', click: () => shell.openExternal(getActiveAppUrl()) },
       ],
-    }] : []),
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -274,7 +317,7 @@ function createWindow() {
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (!url.startsWith(APP_URL)) {
+    if (!isInternalAppUrl(url)) {
       shell.openExternal(url);
       return { action: 'deny' };
     }
@@ -282,7 +325,7 @@ function createWindow() {
   });
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(APP_URL) && !url.startsWith('http://localhost:8081') && !url.startsWith('file:')) {
+    if (!isInternalAppUrl(url)) {
       event.preventDefault();
       shell.openExternal(url);
     }
@@ -320,6 +363,8 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  processingModeManager = createProcessingModeManager({ app, localOnly: LOCAL_ONLY });
+  processingMode = processingModeManager.getInternalProcessingMode();
   desktopLogs = createDesktopLogService({
     app,
     dialog,
@@ -327,7 +372,9 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('logs:download', () => desktopLogs.download(mainWindow));
   setupCameraImport();
-  if (!LOCAL_ONLY) void adminMirror.flush(APP_URL, (level, event, data) => desktopLogs?.log(level, event, data));
+  if (processingModeManager.allowsNetwork()) {
+    void adminMirror.flush(getActiveAppUrl(), (level, event, data) => desktopLogs?.log(level, event, data));
+  }
   createWindow();
 });
 

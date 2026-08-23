@@ -14,6 +14,35 @@ interface TrackAICameraImportBridge {
   onError: (callback: (error: { message: string }) => void) => () => void;
 }
 
+interface ProcessingModeResolution {
+  selectedModeId?: 'mode1' | 'mode2' | 'mode3';
+  mode: 'online' | 'local_gpu' | 'local_cpu';
+  label: string;
+  ready?: boolean;
+  reason?: string | null;
+  localOnly?: boolean;
+  profile?: string;
+  gpuProfile?: string;
+  serverUrl?: string | null;
+  localGpuReason?: string;
+  localGpuDetails?: {
+    reason?: string;
+    minimumDriver?: string;
+    driverUrl?: string;
+    gpus?: Array<{
+      name?: string;
+      memoryMb?: number;
+      driver?: string;
+    }>;
+  };
+  gpu?: {
+    name?: string;
+    memoryMb?: number;
+    driver?: string;
+  };
+  minimumDriver?: string;
+}
+
 interface TrackAIWindowBridge {
   isDesktop?: boolean;
   version?: string;
@@ -23,31 +52,20 @@ interface TrackAIWindowBridge {
   readFromClipboard?: () => string;
   cameraImport?: TrackAICameraImportBridge;
   processing?: {
-    resolveMode: () => Promise<{
-      mode: 'online' | 'local_gpu' | 'local_cpu';
+    listModes: () => Promise<Array<{ id: 'mode1' | 'mode2' | 'mode3'; label: string }>>;
+    getSelectedMode: () => Promise<{
+      selectedModeId: 'mode1' | 'mode2' | 'mode3';
+      id: 'mode1' | 'mode2' | 'mode3';
       label: string;
-      ready?: boolean;
-      reason?: string | null;
-      localOnly?: boolean;
-      profile?: string;
-      localGpuReason?: string;
-      localGpuDetails?: {
-        reason?: string;
-        minimumDriver?: string;
-        driverUrl?: string;
-        gpus?: Array<{
-          name?: string;
-          memoryMb?: number;
-          driver?: string;
-        }>;
-      };
-      gpu?: {
-        name?: string;
-        memoryMb?: number;
-        driver?: string;
-      };
-      minimumDriver?: string;
+      processingMode: 'online' | 'local_gpu';
+      serverUrl?: string | null;
+      gpuProfile?: string;
     }>;
+    setSelectedMode: (modeId: 'mode1' | 'mode2' | 'mode3') => Promise<ProcessingModeResolution>;
+    getServerUrl: () => Promise<string>;
+    getGpuProfile: () => Promise<string>;
+    resolveMode: () => Promise<ProcessingModeResolution>;
+    onModeChanged: (callback: (payload: ProcessingModeResolution) => void) => () => void;
   };
   logs?: {
     download: () => Promise<{
