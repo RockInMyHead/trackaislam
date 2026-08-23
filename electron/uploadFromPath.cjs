@@ -65,7 +65,7 @@ async function initUpload(serverUrl, filename, employeeName, signal, analysisCon
       employee_name: employeeName || null,
       client_source: 'camera_auto',
       map_context: analysisContext || null,
-      gpu_profile: gpuProfile || null,
+      ...(gpuProfile ? { gpu_profile: gpuProfile } : {}),
     }),
     signal,
   });
