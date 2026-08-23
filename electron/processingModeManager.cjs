@@ -6,7 +6,7 @@ const MODE_DEFINITIONS = {
     id: 'mode1',
     label: 'Режим 1',
     processingMode: 'online',
-    serverUrl: process.env.TRACKAI_MODE1_SERVER_URL || 'http://93.189.231.189',
+    serverUrl: process.env.TRACKAI_MODE1_SERVER_URL || 'http://95.163.213.143',
     gpuProfile: '3090',
   },
   mode2: {
@@ -20,7 +20,7 @@ const MODE_DEFINITIONS = {
     id: 'mode3',
     label: 'Режим 3',
     processingMode: 'online',
-    serverUrl: process.env.TRACKAI_MODE3_SERVER_URL || process.env.TRACKAI_MODE1_SERVER_URL || 'http://93.189.231.189',
+    serverUrl: process.env.TRACKAI_MODE3_SERVER_URL || process.env.TRACKAI_MODE1_SERVER_URL || 'http://95.163.213.143',
     gpuProfile: '4090',
   },
 };

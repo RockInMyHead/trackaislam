@@ -8,7 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 contextBridge.exposeInMainWorld('trackai', {
   isDesktop: true,
   version: process.env.npm_package_version || '1.18.9',
-  serverUrl: 'http://93.189.231.189',
+  serverUrl: 'http://95.163.213.143',
   processing: {
     listModes: () => ipcRenderer.invoke('processing:list-modes'),
     getSelectedMode: () => ipcRenderer.invoke('processing:get-selected-mode'),

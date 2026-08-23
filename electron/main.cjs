@@ -9,7 +9,7 @@ const { createProcessingModeManager } = require('./processingModeManager.cjs');
 const packageMetadata = require('../package.json');
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-const FALLBACK_APP_URL = 'http://93.189.231.189';
+const FALLBACK_APP_URL = 'http://95.163.213.143';
 const LOCAL_ONLY = process.env.TRACKAI_LOCAL_ONLY === '1' || packageMetadata.trackaiLocalOnly === true;
 
 let mainWindow = null;
