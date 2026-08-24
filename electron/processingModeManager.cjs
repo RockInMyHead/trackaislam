@@ -21,7 +21,7 @@ const MODE_DEFINITIONS = {
     label: 'Режим 3',
     processingMode: 'online',
     serverUrl: process.env.TRACKAI_MODE3_SERVER_URL || process.env.TRACKAI_MODE1_SERVER_URL || 'http://95.163.213.143',
-    gpuProfile: '4090',
+    gpuProfile: '4060ti-remote',
   },
 };
 

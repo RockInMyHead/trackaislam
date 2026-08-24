@@ -83,7 +83,10 @@ BATCH_WAIT_SECONDS = 1  # минимальная задержка — обраб
 
 # GPU Worker — тяжёлый CV-пайплайн вынесен на отдельный сервер с RTX 3090
 GPU_WORKER_URL = os.getenv("GPU_WORKER_URL", "http://79.137.227.106:8003")
-GPU_WORKER_URL_4090 = os.getenv("GPU_WORKER_URL_4090", GPU_WORKER_URL)
+GPU_WORKER_URL_4060TI = os.getenv(
+    "GPU_WORKER_URL_4060TI",
+    os.getenv("GPU_WORKER_URL_4090", GPU_WORKER_URL),
+)
 LINGBOT_WORKER_URL = os.getenv("LINGBOT_WORKER_URL", "http://79.137.227.106:8004")
 LINGBOT_FUSION_ENABLED = os.getenv("LINGBOT_FUSION_ENABLED", "true").strip().lower() in {
     "1", "true", "yes", "on",
@@ -94,7 +97,16 @@ LINGBOT_FUSION_TIMEOUT_SECONDS = int(
     os.getenv("LINGBOT_FUSION_TIMEOUT_SECONDS", str(3 * 60 * 60))
 )
 
-GPU_PROFILE_4090_ALIASES = {"4090", "rtx4090", "rtx4090ti", "mode3"}
+GPU_PROFILE_4060TI_REMOTE_ALIASES = {
+    "4060ti",
+    "4060ti-remote",
+    "4060-ti",
+    "4060-ti-remote",
+    "rtx4060ti",
+    "rtx4060ti-remote",
+    "rtx4060ti-16gb-remote",
+    "mode3",
+}
 
 
 def _normalize_gpu_profile(value: Any) -> str:
@@ -103,8 +115,8 @@ def _normalize_gpu_profile(value: Any) -> str:
 
 def _gpu_worker_url_for_profile(profile: Any) -> str:
     normalized = _normalize_gpu_profile(profile)
-    if normalized in GPU_PROFILE_4090_ALIASES:
-        return GPU_WORKER_URL_4090
+    if normalized in GPU_PROFILE_4060TI_REMOTE_ALIASES:
+        return GPU_WORKER_URL_4060TI
     return GPU_WORKER_URL
 
 

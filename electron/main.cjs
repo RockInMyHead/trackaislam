@@ -262,7 +262,7 @@ function createMenu() {
             title: 'TrackAI',
             message: `TrackAI Desktop v${app.getVersion()}`,
             detail: LOCAL_ONLY
-              ? 'TrackAI Desktop: Режим 1 — сервер 3090, Режим 2 — локально RTX 4060 Ti, Режим 3 — удалённо 4090 Ti.'
+              ? 'TrackAI Desktop: Режим 1 — удалённо 3090, Режим 2 — локально 4060 Ti, Режим 3 — удалённо 4060 Ti.'
               : 'Production-анализ: R³ → robust graph → scale-aware → LingBot → план Kerama Marazzi.',
           }),
         },
