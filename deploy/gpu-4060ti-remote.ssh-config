@@ -9,9 +9,11 @@
 #   nvidia-smi
 
 Host gpu-4060ti-remote
-  HostName 99.118.242.159
+  HostName 172.218.118.138
   User root
-  Port 40552
+  Port 48334
   IdentityFile ~/.ssh/id_ed25519_qudata
   IdentitiesOnly yes
-  AddressFamily inet
+
+# Альтернатива из панели qudata (может не работать со всех сетей):
+#   ssh root@ssh1.qudata.ai -p 13280
