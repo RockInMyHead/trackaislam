@@ -144,6 +144,36 @@ function setupCameraImport() {
   ipcMain.handle('camera-import:get-status', () => cameraImportService.getStatus());
   ipcMain.handle('camera-import:cancel', () => cameraImportService.cancelImport());
   ipcMain.handle('camera-import:reset-imported-state', () => cameraImportService.resetImportedState());
+
+  ipcMain.handle('video-file:pick-and-import', async (_event, options = {}) => {
+    const ownerWindow = BrowserWindow.fromWebContents(_event.sender) || mainWindow;
+    const { canceled, filePaths } = await dialog.showOpenDialog(ownerWindow, {
+      title: 'Выберите видео для анализа',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: 'Видео',
+          extensions: ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv', '3gp', 'mts', 'm2ts'],
+        },
+      ],
+    });
+    if (canceled || !filePaths?.length) {
+      return { canceled: true, videos: [] };
+    }
+    const ownerName = typeof options.ownerName === 'string' && options.ownerName.trim()
+      ? options.ownerName.trim()
+      : cameraImportSettings.ownerName;
+    const analysisContext = options.analysisContext && typeof options.analysisContext === 'object'
+      ? options.analysisContext
+      : null;
+    desktopLogs?.log('info', 'video-file:pick', {
+      count: filePaths.length,
+      files: filePaths.map((filePath) => path.basename(filePath)),
+    });
+    const videos = await cameraImportService.importFromPaths(filePaths, ownerName, analysisContext);
+    return { canceled: false, videos };
+  });
+
   ipcMain.handle('desktop-api:get-uploaded-videos', async () => {
     return fetchDesktopJson('/api/uploaded-videos');
   });

@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import TrajectoryMap, { type TrajectoryData, type TurnPoint } from "@/components/TrajectoryMap";
 import { apiClient, setDesktopApiOverrides, type VideoAnalysisResult, type VideoListItem } from "@/lib/api";
 import { getCameraImportAPI, type CameraImportedVideo, type CameraImportProgress } from "@/lib/cameraImport";
-import { Camera, ChevronDown, Download, History, Loader2, MapPinned, Upload } from "lucide-react";
+import { Camera, ChevronDown, Download, FileVideo, History, Loader2, MapPinned, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 const FLOORPLAN_URL = `${import.meta.env.BASE_URL}floorplans/kerama-marazzi-2025.png`;
@@ -625,6 +625,53 @@ export default function WindowsCameraDesktop() {
     }
   };
 
+  const handlePickVideo = async () => {
+    const pickAndImport = getDesktopBridge()?.videoFile?.pickAndImport;
+    if (!pickAndImport) {
+      setState("error");
+      setMessage("Выбор файла доступен только в приложении TrackAI для Windows.");
+      return;
+    }
+    if (!referencePoint || !directionPoint) {
+      setState("ready");
+      setMessage(!referencePoint
+        ? "Перед анализом укажите стартовую точку на плане."
+        : "Перед анализом укажите направление движения на плане.");
+      setPlanPickMode(referencePoint ? "direction" : "start");
+      return;
+    }
+    setState("copying");
+    setMessage("Выберите видеофайл на диске...");
+    try {
+      await resolveProcessingMode();
+      const result = await pickAndImport({
+        ownerName: CAMERA_OWNER,
+        analysisContext: {
+          floorplan_id: "kerama_marazzi_2025",
+          reference_point: referencePoint,
+          direction_point: directionPoint,
+          employee_name: CAMERA_OWNER,
+          analysis_method: "r3",
+          scale_factor: 12.306,
+        },
+      });
+      if (result.canceled) {
+        setState("ready");
+        setMessage("Выбор видео отменён. Можно выбрать файл или загрузить с камеры.");
+        return;
+      }
+      if (!result.videos?.length) {
+        setState("ready");
+        setMessage("Видео не выбрано.");
+        return;
+      }
+      setMessage(`Загружаем ${result.videos.length} видео...`);
+    } catch (error) {
+      setState("error");
+      setMessage(error instanceof Error ? error.message : "Не удалось загрузить выбранное видео");
+    }
+  };
+
   const openHistoryItem = async (video: VideoListItem) => {
     try {
       const result = processingModeRef.current !== "online"
@@ -734,9 +781,12 @@ export default function WindowsCameraDesktop() {
         <div className="flex min-h-[430px] flex-col justify-center">
           <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-100 text-teal-800"><Camera className="h-6 w-6" /></div>
           <h1 className="text-4xl font-semibold tracking-tight">Видео с камеры</h1>
-          <p className="mt-3 max-w-sm leading-6 text-slate-600">Сначала укажите старт и направление на плане. Затем подключите экшен-камеру, TrackAI скопирует видео и покажет маршрут.</p>
-          <Button size="lg" className="mt-8 h-14 w-full gap-3 bg-teal-700 text-base font-semibold text-slate-50 hover:bg-teal-800 active:translate-y-px" disabled={busy || !canUpload} onClick={() => void handleUpload()}>
-            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />}{buttonText}
+          <p className="mt-3 max-w-sm leading-6 text-slate-600">Сначала укажите старт и направление на плане. Затем выберите файл на диске или загрузите видео с экшен-камеры — TrackAI покажет маршрут.</p>
+          <Button size="lg" className="mt-8 h-14 w-full gap-3 bg-teal-700 text-base font-semibold text-slate-50 hover:bg-teal-800 active:translate-y-px" disabled={busy || !canUpload} onClick={() => void handlePickVideo()}>
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <FileVideo className="h-5 w-5" />}Выбрать видео
+          </Button>
+          <Button size="lg" variant="outline" className="mt-3 h-14 w-full gap-3 border-slate-300 bg-white text-base font-semibold text-slate-800 hover:bg-slate-100" disabled={busy || !canUpload} onClick={() => void handleUpload()}>
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Upload className="h-5 w-5" />}{buttonText} с камеры
           </Button>
           {canCancelImport && <Button type="button" variant="outline" className="mt-3 h-11 w-full border-rose-300 bg-white text-rose-700 hover:bg-rose-50 hover:text-rose-800" onClick={() => void cancelCameraImport()}>
             Остановить выгрузку

@@ -51,6 +51,12 @@ interface TrackAIWindowBridge {
   copyToClipboard?: (text: string) => void;
   readFromClipboard?: () => string;
   cameraImport?: TrackAICameraImportBridge;
+  videoFile?: {
+    pickAndImport: (options?: {
+      ownerName?: string;
+      analysisContext?: Record<string, unknown>;
+    }) => Promise<{ canceled: boolean; videos: unknown[] }>;
+  };
   processing?: {
     listModes: () => Promise<Array<{ id: 'mode1' | 'mode2' | 'mode3'; label: string }>>;
     getSelectedMode: () => Promise<{

@@ -48,6 +48,9 @@ contextBridge.exposeInMainWorld('trackai', {
   openExternal: (url) => shell.openExternal(url),
   copyToClipboard: (text) => clipboard.writeText(String(text)),
   readFromClipboard: () => clipboard.readText(),
+  videoFile: {
+    pickAndImport: (options) => ipcRenderer.invoke('video-file:pick-and-import', options),
+  },
   cameraImport: {
     getSettings: () => ipcRenderer.invoke('camera-import:get-settings'),
     setSettings: (settings) => ipcRenderer.invoke('camera-import:set-settings', settings),

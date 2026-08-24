@@ -70,6 +70,22 @@ function isVideoFileName(name) {
   return false;
 }
 
+function fileEntryFromPath(filePath) {
+  const stat = fs.statSync(filePath);
+  const name = path.basename(filePath);
+  if (!isVideoFileName(name)) {
+    throw new Error(`Неподдерживаемый формат: ${name}`);
+  }
+  return {
+    path: filePath,
+    name,
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    fingerprint: fileFingerprint(filePath, stat),
+    volumeName: null,
+  };
+}
+
 function getVolumeRoots() {
   if (process.platform === 'darwin') {
     try {
@@ -469,11 +485,17 @@ function createCameraImportService(options) {
     }
   };
 
+  const importFromPaths = async (filePaths, ownerName, analysisContext = null) => {
+    const files = (filePaths || []).map((filePath) => fileEntryFromPath(String(filePath || '').trim()));
+    return importFiles(files, ownerName, analysisContext);
+  };
+
   return {
     start,
     stop,
     scanNow,
     importFiles,
+    importFromPaths,
     cancelImport,
     resetImportedState,
     setEnabled,
