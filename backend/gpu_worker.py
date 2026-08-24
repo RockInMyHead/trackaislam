@@ -70,10 +70,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-WORK_DIR = Path("/home/artem/trackai/gpu_worker_data")
+WORK_DIR = Path(os.getenv("TRACKAI_GPU_WORKER_DIR", "/home/artem/trackai/gpu_worker_data"))
 WORK_DIR.mkdir(parents=True, exist_ok=True)
 FFMPEG_TIMEOUT = 1800
-CONDA_TRACKAI_BIN = Path("/home/artem/miniconda3/envs/trackai/bin")
+CONDA_TRACKAI_BIN = Path(os.getenv("TRACKAI_CONDA_BIN", "/home/artem/miniconda3/envs/trackai/bin"))
+R3_ROOT = Path(os.getenv("TRACKAI_R3_ROOT", str(Path(__file__).resolve().parent.parent / "R3")))
+R3_PYTHON = os.getenv("TRACKAI_R3_PYTHON", "").strip()
+R3_CONDA = os.getenv("TRACKAI_R3_CONDA", "/home/artem/miniconda3/bin/conda")
+R3_CONDA_ENV = os.getenv("TRACKAI_R3_CONDA_ENV", "r3")
 
 # ──────────────────────────────────────────────
 # Helpers (copied from main.py for self-containment)
@@ -2119,9 +2123,8 @@ def _start_r3_wrapper(
     live: bool = False,
 ) -> subprocess.Popen:
     """Start r3_worker_wrapper.py as subprocess and return Popen handle."""
-    conda_cmd = [
-        "/home/artem/miniconda3/bin/conda", "run", "-n", "r3", "--cwd", str(Path(__file__).resolve().parent.parent / "R3"),
-        "python3", str(R3_WRAPPER),
+    wrapper_args = [
+        str(R3_WRAPPER),
         "--video_path", str(video_path),
         "--output_dir", str(output_dir),
         "--frame_stride", str(frame_stride),
@@ -2131,14 +2134,25 @@ def _start_r3_wrapper(
         "--mode", mode,
     ]
     if live:
-        conda_cmd.append("--live")
+        wrapper_args.append("--live")
 
     env = os.environ.copy()
     env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    env.setdefault("CUDA_VISIBLE_DEVICES", os.getenv("CUDA_VISIBLE_DEVICES", "0"))
+
+    if R3_PYTHON:
+        launch_cmd = [R3_PYTHON, *wrapper_args]
+        popen_kwargs = {"cwd": str(R3_ROOT)}
+    else:
+        launch_cmd = [
+            R3_CONDA, "run", "-n", R3_CONDA_ENV, "--cwd", str(R3_ROOT),
+            "python3", *wrapper_args,
+        ]
+        popen_kwargs = {}
 
     proc = subprocess.Popen(
-        conda_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=env, text=True, bufsize=1,
+        launch_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=env, text=True, bufsize=1, **popen_kwargs,
     )
 
     with _r3_active_lock:
