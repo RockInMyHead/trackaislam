@@ -1,0 +1,17 @@
+# TrackAI Mode 3 — удалённая RTX 4060 Ti (qudata.ai)
+# Скопируй блок в ~/.ssh/config и обнови HostName/Port из панели qudata.
+#
+# Публичный ключ для панели qudata → «Добавить SSH ключ»:
+#   deploy/gpu-4060ti-remote.pub
+#
+# Подключение:
+#   ssh gpu-4060ti-remote
+#   nvidia-smi
+
+Host gpu-4060ti-remote
+  HostName 99.118.242.159
+  User root
+  Port 40552
+  IdentityFile ~/.ssh/id_ed25519_qudata
+  IdentitiesOnly yes
+  AddressFamily inet
