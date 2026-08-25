@@ -104,7 +104,7 @@ export default function WindowsCameraDesktop() {
   const [trajectories, setTrajectories] = useState<TrajectoryData[]>([]);
   const [stats, setStats] = useState<Record<string, unknown>>({});
   const [processingStatus, setProcessingStatus] = useState<ProcessingResolution | null>(null);
-  const [selectedModeId, setSelectedModeId] = useState<UserProcessingModeId>("mode2");
+  const [selectedModeId, setSelectedModeId] = useState<UserProcessingModeId>("mode1");
   const [availableModes, setAvailableModes] = useState<Array<{ id: UserProcessingModeId; label: string }>>([
     { id: "mode1", label: "Режим 1" },
     { id: "mode2", label: "Режим 2" },

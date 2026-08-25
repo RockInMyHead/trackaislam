@@ -6,11 +6,14 @@ const localCpuTracker = require('./localCpuTracker.cjs');
 const localGpuRuntime = require('./localGpuRuntime.cjs');
 const adminMirror = require('./adminMirror.cjs');
 const { createProcessingModeManager } = require('./processingModeManager.cjs');
+const { bootstrapDesktopGraphics } = require('./graphicsBootstrap.cjs');
 const packageMetadata = require('../package.json');
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 const FALLBACK_APP_URL = 'http://95.163.213.143';
 const LOCAL_ONLY = process.env.TRACKAI_LOCAL_ONLY === '1' || packageMetadata.trackaiLocalOnly === true;
+
+const desktopBootstrap = bootstrapDesktopGraphics(app);
 
 let mainWindow = null;
 let cameraImportService = null;
@@ -393,7 +396,11 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  processingModeManager = createProcessingModeManager({ app, localOnly: LOCAL_ONLY });
+  processingModeManager = createProcessingModeManager({
+    app,
+    localOnly: LOCAL_ONLY,
+    hasLocalGpu: desktopBootstrap.hasNvidiaGpu,
+  });
   processingMode = processingModeManager.getInternalProcessingMode();
   desktopLogs = createDesktopLogService({
     app,

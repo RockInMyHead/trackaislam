@@ -26,8 +26,12 @@ const MODE_DEFINITIONS = {
 };
 
 function createProcessingModeManager(options = {}) {
-  const { app, localOnly = false } = options;
-  const defaultModeId = localOnly ? 'mode2' : 'mode1';
+  const {
+    app,
+    localOnly = false,
+    hasLocalGpu = true,
+  } = options;
+  const defaultModeId = localOnly && hasLocalGpu ? 'mode2' : 'mode1';
   let selectedModeId = defaultModeId;
 
   const configPath = () => path.join(app.getPath('userData'), 'processing-mode.json');
@@ -37,6 +41,10 @@ function createProcessingModeManager(options = {}) {
       const parsed = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
       if (parsed?.selectedModeId && MODE_DEFINITIONS[parsed.selectedModeId]) {
         selectedModeId = parsed.selectedModeId;
+      }
+      if (!hasLocalGpu && selectedModeId === 'mode2') {
+        selectedModeId = 'mode1';
+        save();
       }
     } catch {
       selectedModeId = defaultModeId;
