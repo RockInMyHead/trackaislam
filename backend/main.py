@@ -87,6 +87,11 @@ GPU_WORKER_URL_4060TI = os.getenv(
     "GPU_WORKER_URL_4060TI",
     os.getenv("GPU_WORKER_URL_4090", GPU_WORKER_URL),
 )
+# Mode 3 — remote RTX 4060 8GB (reverse tunnel to home/office PC)
+GPU_WORKER_URL_4060 = os.getenv(
+    "GPU_WORKER_URL_4060",
+    "http://127.0.0.1:18004",
+)
 LINGBOT_WORKER_URL = os.getenv("LINGBOT_WORKER_URL", "http://79.137.227.106:8004")
 LINGBOT_FUSION_ENABLED = os.getenv("LINGBOT_FUSION_ENABLED", "true").strip().lower() in {
     "1", "true", "yes", "on",
@@ -105,6 +110,15 @@ GPU_PROFILE_4060TI_REMOTE_ALIASES = {
     "rtx4060ti",
     "rtx4060ti-remote",
     "rtx4060ti-16gb-remote",
+}
+
+GPU_PROFILE_4060_8GB_REMOTE_ALIASES = {
+    "4060",
+    "4060-8gb",
+    "4060-8gb-remote",
+    "rtx4060",
+    "rtx4060-8gb",
+    "rtx4060-8gb-remote",
     "mode3",
 }
 
@@ -115,6 +129,8 @@ def _normalize_gpu_profile(value: Any) -> str:
 
 def _gpu_worker_url_for_profile(profile: Any) -> str:
     normalized = _normalize_gpu_profile(profile)
+    if normalized in GPU_PROFILE_4060_8GB_REMOTE_ALIASES:
+        return GPU_WORKER_URL_4060
     if normalized in GPU_PROFILE_4060TI_REMOTE_ALIASES:
         return GPU_WORKER_URL_4060TI
     return GPU_WORKER_URL
@@ -4164,8 +4180,10 @@ async def upload_video_proxy(video_id: str, request: Request, background_tasks: 
         logger.info(f"[{video_id}] Saved locally: {local_video_path} ({file_size} bytes)")
         _schedule_video_preview(video_id)
 
-        # ─── Отправляем на GPU ────────────────────────────────────
-        gpu_url = f"{GPU_WORKER_URL}/api/upload-video-stream/{video_id}"
+        # ─── Отправляем на GPU (по профилю: 3090 / 4060 8GB / 4060 Ti) ──
+        _remember_gpu_profile(video_id, request.headers.get("X-TrackAI-GPU-Profile"), request)
+        gpu_worker_url = _gpu_worker_url_for_video(video_id)
+        gpu_url = f"{gpu_worker_url}/api/upload-video-stream/{video_id}"
 
         async with aiohttp.ClientSession() as session:
             async with session.post(

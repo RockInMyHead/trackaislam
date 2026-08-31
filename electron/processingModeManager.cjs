@@ -18,10 +18,10 @@ const MODE_DEFINITIONS = {
   },
   mode3: {
     id: 'mode3',
-    label: 'Режим 3 — сервер 4060 Ti',
+    label: 'Режим 3 — сервер 4060 8GB',
     processingMode: 'online',
     serverUrl: process.env.TRACKAI_MODE3_SERVER_URL || process.env.TRACKAI_MODE1_SERVER_URL || 'http://95.163.213.143',
-    gpuProfile: '4060ti-remote',
+    gpuProfile: '4060-8gb-remote',
   },
 };
 

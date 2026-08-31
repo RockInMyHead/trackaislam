@@ -108,7 +108,7 @@ export default function WindowsCameraDesktop() {
   const [availableModes, setAvailableModes] = useState<Array<{ id: UserProcessingModeId; label: string; disabled?: boolean }>>([
     { id: "mode1", label: "Режим 1 — сервер 3090" },
     { id: "mode2", label: "Режим 2 — локально 4060 Ti" },
-    { id: "mode3", label: "Режим 3 — сервер 4060 Ti" },
+    { id: "mode3", label: "Режим 3 — сервер 4060 8GB" },
   ]);
   const [modeChanging, setModeChanging] = useState(false);
   const [processingProgress, setProcessingProgress] = useState<VideoProcessingProgress[]>([]);

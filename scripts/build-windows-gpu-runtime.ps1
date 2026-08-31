@@ -66,6 +66,7 @@ robocopy $R3Source (Join-Path $outputPath "R3") /E /XD .git ckpt outputs __pycac
 if ($LASTEXITCODE -gt 7) { throw "R3 copy failed: $LASTEXITCODE" }
 Copy-Item $R3LongWeight (Join-Path $outputPath "R3\ckpt\r3_long.safetensors")
 Copy-Item (Join-Path $root "windows-runtime\worker.py") (Join-Path $outputPath "worker.py")
+Copy-Item (Join-Path $root "windows-runtime\remote_gpu_api.py") (Join-Path $outputPath "remote_gpu_api.py")
 robocopy (Join-Path $root "backend") (Join-Path $outputPath "backend") /E /XD tests tools __pycache__ gpu_worker_data outputs videos | Out-Null
 if ($LASTEXITCODE -gt 7) { throw "Backend copy failed: $LASTEXITCODE" }
 $manifest = Get-Content (Join-Path $root "windows-runtime\runtime-manifest.template.json") | ConvertFrom-Json
