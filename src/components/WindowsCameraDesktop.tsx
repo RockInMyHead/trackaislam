@@ -105,10 +105,10 @@ export default function WindowsCameraDesktop() {
   const [stats, setStats] = useState<Record<string, unknown>>({});
   const [processingStatus, setProcessingStatus] = useState<ProcessingResolution | null>(null);
   const [selectedModeId, setSelectedModeId] = useState<UserProcessingModeId>("mode1");
-  const [availableModes, setAvailableModes] = useState<Array<{ id: UserProcessingModeId; label: string }>>([
-    { id: "mode1", label: "Режим 1" },
-    { id: "mode2", label: "Режим 2" },
-    { id: "mode3", label: "Режим 3" },
+  const [availableModes, setAvailableModes] = useState<Array<{ id: UserProcessingModeId; label: string; disabled?: boolean }>>([
+    { id: "mode1", label: "Режим 1 — сервер 3090" },
+    { id: "mode2", label: "Режим 2 — локально 4060 Ti" },
+    { id: "mode3", label: "Режим 3 — сервер 4060 Ti" },
   ]);
   const [modeChanging, setModeChanging] = useState(false);
   const [processingProgress, setProcessingProgress] = useState<VideoProcessingProgress[]>([]);
@@ -262,7 +262,7 @@ export default function WindowsCameraDesktop() {
     const bridge = getDesktopBridge();
     void bridge?.processing?.listModes?.().then((modes) => {
       if (modes?.length) {
-        setAvailableModes(modes as Array<{ id: UserProcessingModeId; label: string }>);
+        setAvailableModes(modes as Array<{ id: UserProcessingModeId; label: string; disabled?: boolean }>);
       }
     });
     const unsubscribe = bridge?.processing?.onModeChanged?.((payload) => {
@@ -753,12 +753,12 @@ export default function WindowsCameraDesktop() {
         <div className="flex items-center gap-3 font-semibold tracking-tight"><MapPinned className="h-5 w-5 text-teal-700" />TrackAI</div>
         <div className="flex items-center gap-2">
           <Select value={selectedModeId} onValueChange={(value) => void handleModeChange(value as UserProcessingModeId)} disabled={modeChanging || busy}>
-            <SelectTrigger className="h-10 w-[160px] border-slate-300 bg-white text-slate-800">
+            <SelectTrigger className="h-10 w-[280px] border-slate-300 bg-white text-slate-800">
               <SelectValue placeholder="Режим" />
             </SelectTrigger>
             <SelectContent>
               {availableModes.map((mode) => (
-                <SelectItem key={mode.id} value={mode.id}>{mode.label}</SelectItem>
+                <SelectItem key={mode.id} value={mode.id} disabled={Boolean(mode.disabled)}>{mode.label}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -812,7 +812,9 @@ export default function WindowsCameraDesktop() {
             <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
               <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${Math.max(0, Math.min(100, progress.percent))}%` }} />
             </div>
-            <p className="mt-1 text-xs text-teal-700">На сервер: {progress.index} из {progress.total}</p>
+            <p className="mt-1 text-xs text-teal-700">
+              {processingStatus?.mode === "online" ? "На сервер" : "Копирование"}: {progress.index} из {progress.total}
+            </p>
           </div>}
           {processingProgress.length > 0 && <div className="mt-4 space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">

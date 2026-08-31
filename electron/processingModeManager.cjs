@@ -4,21 +4,21 @@ const path = require('path');
 const MODE_DEFINITIONS = {
   mode1: {
     id: 'mode1',
-    label: 'Режим 1',
+    label: 'Режим 1 — сервер 3090',
     processingMode: 'online',
     serverUrl: process.env.TRACKAI_MODE1_SERVER_URL || 'http://95.163.213.143',
     gpuProfile: '3090',
   },
   mode2: {
     id: 'mode2',
-    label: 'Режим 2',
+    label: 'Режим 2 — локально 4060 Ti',
     processingMode: 'local_gpu',
     serverUrl: null,
     gpuProfile: 'rtx4060ti-16gb',
   },
   mode3: {
     id: 'mode3',
-    label: 'Режим 3',
+    label: 'Режим 3 — сервер 4060 Ti',
     processingMode: 'online',
     serverUrl: process.env.TRACKAI_MODE3_SERVER_URL || process.env.TRACKAI_MODE1_SERVER_URL || 'http://95.163.213.143',
     gpuProfile: '4060ti-remote',
@@ -64,7 +64,11 @@ function createProcessingModeManager(options = {}) {
   }
 
   function listModes() {
-    return Object.values(MODE_DEFINITIONS).map(({ id, label }) => ({ id, label }));
+    return Object.values(MODE_DEFINITIONS).map(({ id, label }) => ({
+      id,
+      label,
+      disabled: id === 'mode2' && !hasLocalGpu,
+    }));
   }
 
   function getSelectedModeId() {
@@ -74,6 +78,9 @@ function createProcessingModeManager(options = {}) {
   function setMode(modeId) {
     if (!MODE_DEFINITIONS[modeId]) {
       throw new Error(`Unknown processing mode: ${modeId}`);
+    }
+    if (modeId === 'mode2' && !hasLocalGpu) {
+      throw new Error('Режим 2 доступен только на ПК с NVIDIA RTX 4060 Ti 16 GB');
     }
     selectedModeId = modeId;
     save();
@@ -114,6 +121,7 @@ function createProcessingModeManager(options = {}) {
     usesRemoteProcessing,
     allowsNetwork,
     getInternalProcessingMode,
+    hasLocalGpu,
   };
 }
 
