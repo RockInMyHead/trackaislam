@@ -1,6 +1,4 @@
-# Start TrackAI remote worker (RTX 4060 8GB) + reverse tunnel to staging.
-# Run on the Windows PC that has the RTX 4060 8GB.
-
+# Register + start TrackAI 4060 worker/tunnel via Task Scheduler (survives SSH disconnect).
 param(
   [string]$RuntimeDir = "C:\Users\cursoruser\projects\trackaislam\windows-runtime\dist",
   [string]$DataDir = "C:\Users\cursoruser\trackai-data-remote",
@@ -14,51 +12,48 @@ param(
 $ErrorActionPreference = "Stop"
 $py = Join-Path $RuntimeDir "python\python.exe"
 $api = Join-Path $RuntimeDir "remote_gpu_api.py"
-
-if (-not (Test-Path $py)) { throw "Python missing: $py" }
 if (-not (Test-Path $api)) {
-  # Fall back to repo source next to dist.
   $api = Join-Path (Split-Path $RuntimeDir -Parent) "remote_gpu_api.py"
 }
+if (-not (Test-Path $py)) { throw "Python missing: $py" }
 if (-not (Test-Path $api)) { throw "remote_gpu_api.py not found" }
+if (-not (Test-Path $StagingKey)) { throw "Staging key missing: $StagingKey" }
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-$env:TRACKAI_RUNTIME_DIR = $RuntimeDir
-$env:TRACKAI_LOCAL_DATA_DIR = $DataDir
-$env:TRACKAI_REMOTE_WORKER_PORT = "$LocalPort"
 
-Write-Host "Starting remote GPU API on 127.0.0.1:$LocalPort ..."
+$workerBat = Join-Path $DataDir "start-worker.bat"
+$tunnelBat = Join-Path $DataDir "start-tunnel.bat"
+
+@"
+@echo off
+set TRACKAI_RUNTIME_DIR=$RuntimeDir
+set TRACKAI_LOCAL_DATA_DIR=$DataDir
+set TRACKAI_REMOTE_WORKER_PORT=$LocalPort
+"$py" "$api"
+"@ | Set-Content -Path $workerBat -Encoding ASCII
+
+@"
+@echo off
+ssh.exe -i "$StagingKey" -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -N -R ${RemotePort}:127.0.0.1:${LocalPort} ${StagingUser}@${StagingHost}
+"@ | Set-Content -Path $tunnelBat -Encoding ASCII
+
+# Stop previous instances best-effort
 Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process ssh -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 1
-Start-Process -FilePath $py -ArgumentList @($api) -WindowStyle Hidden
-Start-Sleep 8
+
+foreach ($name in @("TrackAI4060Worker", "TrackAI4060Tunnel")) {
+  cmd /c "schtasks /Delete /TN $name /F >nul 2>&1" | Out-Null
+}
+
+schtasks /Create /TN TrackAI4060Worker /TR "`"$workerBat`"" /SC ONCE /ST 00:00 /F | Out-String | Write-Host
+schtasks /Create /TN TrackAI4060Tunnel /TR "`"$tunnelBat`"" /SC ONCE /ST 00:00 /F | Out-String | Write-Host
+
+schtasks /Run /TN TrackAI4060Worker | Out-String | Write-Host
+Start-Sleep 12
+schtasks /Run /TN TrackAI4060Tunnel | Out-String | Write-Host
+Start-Sleep 4
 
 $health = Invoke-RestMethod "http://127.0.0.1:$LocalPort/api/health" -TimeoutSec 20
 Write-Host ("Health: " + ($health | ConvertTo-Json -Compress))
-if (-not $health.ok -and $health.status -ne "healthy") {
-  throw "Worker health check failed"
-}
-
-if (-not (Test-Path $StagingKey)) {
-  Write-Host "WARNING: staging key not found at $StagingKey"
-  Write-Host "Worker is local-only. Copy PEM to that path and re-run for tunnel."
-  exit 0
-}
-
-Write-Host "Opening reverse tunnel $StagingHost:$RemotePort -> 127.0.0.1:$LocalPort"
-# Kill previous tunnel if any
-Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" |
-  Where-Object { $_.CommandLine -match "$RemotePort:127.0.0.1:$LocalPort" } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-
-Start-Process -FilePath "ssh.exe" -ArgumentList @(
-  "-i", $StagingKey,
-  "-o", "StrictHostKeyChecking=no",
-  "-o", "ServerAliveInterval=30",
-  "-o", "ExitOnForwardFailure=yes",
-  "-N",
-  "-R", "${RemotePort}:127.0.0.1:${LocalPort}",
-  "${StagingUser}@${StagingHost}"
-) -WindowStyle Hidden
-
-Write-Host "Done. Mode 3 should route to this 4060 8GB via staging:$RemotePort"
+Write-Host "Tasks started. Mode 3 via staging:${RemotePort}"

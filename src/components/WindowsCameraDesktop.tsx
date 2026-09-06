@@ -4,7 +4,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import TrajectoryMap, { type TrajectoryData, type TurnPoint } from "@/components/TrajectoryMap";
 import { apiClient, setDesktopApiOverrides, type VideoAnalysisResult, type VideoListItem } from "@/lib/api";
 import { getCameraImportAPI, type CameraImportedVideo, type CameraImportProgress } from "@/lib/cameraImport";
-import { Camera, ChevronDown, Download, FileVideo, History, Loader2, MapPinned, Upload } from "lucide-react";
+import { Camera, ChevronDown, Download, FileVideo, History, Loader2, MapPinned, RefreshCw, Upload, Activity } from "lucide-react";
 import { toast } from "sonner";
 
 const FLOORPLAN_URL = `${import.meta.env.BASE_URL}floorplans/kerama-marazzi-2025.png`;
@@ -15,6 +15,30 @@ type ProcessingMode = "online" | "local_gpu" | "local_cpu";
 type ProcessingResolution = ProcessingModeResolution;
 type UserProcessingModeId = "mode1" | "mode2" | "mode3";
 type PlanPoint = { x: number; y: number };
+type DiagnosticCheck = {
+  id: string;
+  ok: boolean;
+  message: string;
+  details?: Record<string, unknown>;
+};
+
+type DiagnosticReport = {
+  ok: boolean;
+  checks: DiagnosticCheck[];
+  elapsedMs?: number;
+};
+
+const DIAGNOSTIC_LABELS: Record<string, string> = {
+  desktop: "Десктоп",
+  server: "Staging API",
+  gpu_worker: "GPU worker",
+  gpu_upload_route: "Отправка на GPU",
+  gpu_trajectory: "Получение точек с GPU",
+  server_trajectory: "Точки на staging",
+  map_render: "Отрисовка на карте",
+  pipeline: "Pipeline",
+};
+
 type VideoProcessingProgress = {
   videoId: string;
   fileName: string;
@@ -48,6 +72,14 @@ async function getDesktopProcessingStatus(videoId: string) {
   const fromMain = await bridge?.desktopApi?.getProcessingStatus?.(videoId);
   if (fromMain) return fromMain as Awaited<ReturnType<typeof apiClient.getProcessingStatus>>;
   return apiClient.getProcessingStatus(videoId);
+}
+
+function serverProgressPercent(progressValue: unknown, status: string, capInFlight = 99): number {
+  const normalized = String(status || "").toLowerCase();
+  if (["completed", "done", "success"].includes(normalized)) return 100;
+  const numeric = Number(progressValue);
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.max(0, Math.min(capInFlight, numeric));
 }
 
 function getDesktopTrajectory(data: VideoAnalysisResult["data"], videoId: string): TrajectoryData[] {
@@ -112,6 +144,9 @@ export default function WindowsCameraDesktop() {
   ]);
   const [modeChanging, setModeChanging] = useState(false);
   const [processingProgress, setProcessingProgress] = useState<VideoProcessingProgress[]>([]);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [diagnosticsRunning, setDiagnosticsRunning] = useState(false);
+  const [diagnosticsReport, setDiagnosticsReport] = useState<DiagnosticReport | null>(null);
   const [referencePoint, setReferencePoint] = useState<PlanPoint | null>(null);
   const [directionPoint, setDirectionPoint] = useState<PlanPoint | null>(null);
   const [planPickMode, setPlanPickMode] = useState<"start" | "direction">("start");
@@ -119,6 +154,8 @@ export default function WindowsCameraDesktop() {
   const analysisQueueRef = useRef<Promise<void>>(Promise.resolve());
   const enqueuedVideoIdsRef = useRef<Set<string>>(new Set());
   const hydratedVideoIdsRef = useRef<Set<string>>(new Set());
+  const uploadProgressActiveRef = useRef(false);
+  const suppressServerRecoveryRef = useRef(true);
 
   const upsertProcessingProgress = useCallback((next: VideoProcessingProgress) => {
     setProcessingProgress((current) => {
@@ -129,6 +166,7 @@ export default function WindowsCameraDesktop() {
   }, []);
 
   const hydrateCompletedVideo = useCallback(async (videoId: string) => {
+    if (suppressServerRecoveryRef.current) return;
     if (hydratedVideoIdsRef.current.has(videoId)) return;
     hydratedVideoIdsRef.current.add(videoId);
     try {
@@ -145,6 +183,11 @@ export default function WindowsCameraDesktop() {
           : [...current, ...nextTrajectory]
       ));
       setStats((analysis.data?.processing_stats || {}) as Record<string, unknown>);
+      setProcessingProgress((current) => current.map((item) => (
+        item.videoId === videoId
+          ? { ...item, percent: 100, status: "done", message: "Готово" }
+          : item
+      )));
       setState("done");
       setMessage("Готово. Траектория показана на плане Kerama Marazzi.");
     } catch {
@@ -230,12 +273,14 @@ export default function WindowsCameraDesktop() {
         const response = await getDesktopUploadedVideosList();
         const videos = response.videos || [];
         setHistory(videos);
-        videos
-          .filter((video) => ["completed", "done", "success"].includes(String(video.status || "").toLowerCase()))
-          .slice(0, 6)
-          .forEach((video) => {
-            void hydrateCompletedVideo(video.video_id);
-          });
+        if (!suppressServerRecoveryRef.current) {
+          videos
+            .filter((video) => ["completed", "done", "success"].includes(String(video.status || "").toLowerCase()))
+            .slice(0, 6)
+            .forEach((video) => {
+              void hydrateCompletedVideo(video.video_id);
+            });
+        }
       }
     } catch {
       setHistory([]);
@@ -419,7 +464,7 @@ export default function WindowsCameraDesktop() {
                 total: videos.length,
                 fileName,
                 filePath: "",
-                percent: Number.isFinite(percent) ? Math.max(1, Math.min(99, percent)) : 1,
+                percent: Math.max(1, serverProgressPercent(percent, String(status.status || "uploading"))),
                 phase: "uploading",
               });
               setProcessingProgress((current) => current.filter((item) => item.videoId !== video.video_id));
@@ -432,7 +477,7 @@ export default function WindowsCameraDesktop() {
               fileName,
               index: index + 1,
               total: videos.length,
-              percent: Number.isFinite(percent) ? Math.max(5, Math.min(99, percent)) : Math.min(95, 8 + attempt),
+              percent: serverProgressPercent(percent, String(status.status || "processing")) || Math.min(95, 8 + attempt),
               status: "processing",
               message: status.message || "Обрабатывается",
             });
@@ -491,18 +536,22 @@ export default function WindowsCameraDesktop() {
   useEffect(() => {
     if (!cameraImport) return;
     const unsubscribeProgress = cameraImport.onProgress((next) => {
+      uploadProgressActiveRef.current = true;
       setState("copying");
       setProgress(next);
       setMessage(`Загрузка ${next.index} из ${next.total}: ${next.fileName}`);
     });
     const unsubscribeFileImported = cameraImport.onFileImported((video) => {
+      uploadProgressActiveRef.current = false;
       enqueueImportedVideos([video as CameraImportedVideo]);
     });
     const unsubscribeComplete = cameraImport.onComplete((videos) => {
+      uploadProgressActiveRef.current = false;
       setProgress(null);
       enqueueImportedVideos((videos || []) as CameraImportedVideo[]);
     });
     const unsubscribeError = cameraImport.onError((error) => {
+      uploadProgressActiveRef.current = false;
       const text = error.message || "Не удалось загрузить видео с камеры";
       if (processingProgress.some((item) => item.status === "processing" || item.status === "queued")) {
         toast.error(text);
@@ -524,6 +573,12 @@ export default function WindowsCameraDesktop() {
     let cancelled = false;
     const syncServerProgress = async () => {
       if (processingModeRef.current !== "online") return;
+      if (uploadProgressActiveRef.current) return;
+      if (suppressServerRecoveryRef.current) {
+        setProcessingProgress([]);
+        setProgress(null);
+        return;
+      }
       try {
         const response = await getDesktopUploadedVideosList();
         if (cancelled) return;
@@ -532,8 +587,10 @@ export default function WindowsCameraDesktop() {
           const progressValue = Number(video.progress || 0);
           const isDesktop = video.client_source === "desktop" || /VID\d+\.(avi|mp4|mov|mkv)$/i.test(video.original_filename || video.filename);
           if (!isDesktop) return false;
+          if (["completed", "done", "success"].includes(status)) return false;
+          if (["error", "failed"].includes(status) && !enqueuedVideoIdsRef.current.has(video.video_id)) return false;
           return (
-            ["registered", "uploading", "uploaded", "queued", "processing", "running", "gpu_processing", "completed", "done", "success", "error", "failed"].includes(status)
+            ["registered", "uploading", "uploaded", "queued", "processing", "running", "gpu_processing", "error", "failed"].includes(status)
             || (progressValue > 0 && progressValue < 100)
           );
         }).slice(0, 8);
@@ -546,19 +603,18 @@ export default function WindowsCameraDesktop() {
               total: activeVideos.length,
               fileName: video.original_filename || video.filename,
               filePath: "",
-              percent: Number.isFinite(progressValue) ? Math.max(1, Math.min(99, progressValue)) : 1,
+              percent: Math.max(1, serverProgressPercent(progressValue, status)),
               phase: "uploading",
             });
             setProcessingProgress((current) => current.filter((item) => item.videoId !== video.video_id));
             return;
           }
-          setProgress((current) => current?.fileName === (video.original_filename || video.filename) ? null : current);
           upsertProcessingProgress({
             videoId: video.video_id,
             fileName: video.original_filename || video.filename,
             index: index + 1,
             total: activeVideos.length,
-            percent: Number.isFinite(progressValue) ? Math.max(0, Math.min(99, progressValue)) : 0,
+            percent: serverProgressPercent(progressValue, status),
             status: ["error", "failed"].includes(status) ? "error" : ["completed", "done", "success"].includes(status) ? "done" : "processing",
             message: video.message || (status ? `Сервер: ${status}` : "Сервер обрабатывает"),
           });
@@ -594,6 +650,7 @@ export default function WindowsCameraDesktop() {
       setPlanPickMode(referencePoint ? "direction" : "start");
       return;
     }
+    suppressServerRecoveryRef.current = false;
     setState("looking");
     setMessage("Проверяем подключение и ищем экшен-камеру...");
     try {
@@ -640,6 +697,7 @@ export default function WindowsCameraDesktop() {
       setPlanPickMode(referencePoint ? "direction" : "start");
       return;
     }
+    suppressServerRecoveryRef.current = false;
     setState("copying");
     setMessage("Выберите видеофайл на диске...");
     try {
@@ -737,6 +795,68 @@ export default function WindowsCameraDesktop() {
     }
   };
 
+  const resetApplication = async () => {
+    if (busy) return;
+    suppressServerRecoveryRef.current = true;
+    hydratedVideoIdsRef.current.clear();
+    enqueuedVideoIdsRef.current.clear();
+    setTrajectories([]);
+    setStats({});
+    setProcessingProgress([]);
+    setProgress(null);
+    setReferencePoint(null);
+    setDirectionPoint(null);
+    setPlanPickMode("start");
+    setHistoryOpen(false);
+    setDiagnosticsOpen(false);
+    setDiagnosticsReport(null);
+    setState("ready");
+    setMessage("Приложение сброшено. Укажите старт и направление на плане, затем выберите видео.");
+    try {
+      await cameraImport?.resetImportedState?.();
+    } catch {
+      // Non-fatal: UI state is already cleared.
+    }
+    toast.success("TrackAI обновлён — карта и прогресс очищены");
+  };
+
+  const runDiagnostics = async () => {
+    setDiagnosticsOpen(true);
+    setDiagnosticsRunning(true);
+    setDiagnosticsReport(null);
+    try {
+      const bridge = getDesktopBridge();
+      const remote = await bridge?.desktopApi?.runDiagnostics?.();
+      const checks: DiagnosticCheck[] = Array.isArray(remote?.checks) ? [...remote.checks] : [];
+      const sampleTrajectory = getDesktopTrajectory({
+        trajectory: [[0, 0, 0], [1.2, 0.4, 0], [2.4, 0.9, 0], [3.1, 1.5, 0]],
+        plan_trajectory: [[0, 0, 0], [1.2, 0.4, 0], [2.4, 0.9, 0], [3.1, 1.5, 0]],
+        method: "diagnostic_probe",
+      }, "diagnostic-probe");
+      checks.push({
+        id: "map_render",
+        ok: sampleTrajectory.length > 0 && sampleTrajectory[0].trajectory.length >= 2,
+        message: sampleTrajectory.length > 0
+          ? `Карта может отрисовать ${sampleTrajectory[0].trajectory.length} точек`
+          : "Не удалось собрать траекторию для карты",
+      });
+      const report: DiagnosticReport = {
+        ok: checks.every((item) => item.ok),
+        checks,
+        elapsedMs: remote?.elapsedMs,
+      };
+      setDiagnosticsReport(report);
+      if (report.ok) toast.success("Ping: все проверки пройдены");
+      else toast.error("Ping: есть проблемы — см. детали");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось выполнить Ping";
+      setDiagnosticsReport({ ok: false, checks: [{ id: "desktop", ok: false, message }] });
+      toast.error(message);
+    } finally {
+      setDiagnosticsRunning(false);
+    }
+  };
+
   const buttonText = busy ? "Выполняется" : "Загрузить";
   const canUpload = Boolean(referencePoint && directionPoint);
   const canCancelImport = state === "copying" || (progress && state !== "processing");
@@ -762,6 +882,14 @@ export default function WindowsCameraDesktop() {
               ))}
             </SelectContent>
           </Select>
+          <Button variant="outline" className="gap-2 border-slate-300 bg-white text-slate-700 hover:bg-slate-200 hover:text-slate-950" disabled={diagnosticsRunning || busy} onClick={() => void runDiagnostics()}>
+            {diagnosticsRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Activity className="h-4 w-4" />}
+            Ping
+          </Button>
+          <Button variant="outline" className="gap-2 border-slate-300 bg-white text-slate-700 hover:bg-slate-200 hover:text-slate-950" disabled={busy} onClick={() => void resetApplication()}>
+            <RefreshCw className="h-4 w-4" />
+            Обновить
+          </Button>
           <Button variant="outline" className="gap-2 border-slate-300 bg-white text-slate-700 hover:bg-slate-200 hover:text-slate-950" disabled={logsDownloading} onClick={() => void downloadLogs()}>
             {logsDownloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             СКАЧАТЬ ЛОГИ
@@ -776,6 +904,42 @@ export default function WindowsCameraDesktop() {
           </div>
         </div>
       </header>
+
+      {diagnosticsOpen && (
+        <section className="border-b border-slate-200 bg-white px-6 py-4">
+          <div className="mx-auto flex max-w-6xl flex-col gap-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Ping — проверка системы</p>
+                <p className="text-xs text-slate-500">Десктоп → staging → GPU → точки → карта</p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setDiagnosticsOpen(false)}>Закрыть</Button>
+            </div>
+            {diagnosticsRunning && (
+              <p className="flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" />Выполняем проверки...</p>
+            )}
+            {diagnosticsReport && (
+              <div className="grid gap-2 md:grid-cols-2">
+                {diagnosticsReport.checks.map((item) => (
+                  <div key={item.id} className={`rounded-lg border px-3 py-2 text-sm ${item.ok ? "border-teal-200 bg-teal-50" : "border-rose-200 bg-rose-50"}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-900">{DIAGNOSTIC_LABELS[item.id] || item.id}</span>
+                      <span className={`text-xs font-semibold ${item.ok ? "text-teal-700" : "text-rose-700"}`}>{item.ok ? "OK" : "FAIL"}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600">{item.message}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+            {diagnosticsReport && (
+              <p className={`text-sm font-medium ${diagnosticsReport.ok ? "text-teal-700" : "text-rose-700"}`}>
+                {diagnosticsReport.ok ? "Все проверки пройдены" : "Есть проблемы в цепочке"}
+                {typeof diagnosticsReport.elapsedMs === "number" ? ` · ${Math.round(diagnosticsReport.elapsedMs)} ms` : ""}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="mx-auto grid max-w-6xl gap-8 px-6 py-10 lg:grid-cols-[360px_1fr]">
         <div className="flex min-h-[430px] flex-col justify-center">

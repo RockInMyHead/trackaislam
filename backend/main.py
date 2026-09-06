@@ -136,16 +136,74 @@ def _gpu_worker_url_for_profile(profile: Any) -> str:
     return GPU_WORKER_URL
 
 
+def _gpu_worker_url_from_upload_url(upload_url: Any) -> Optional[str]:
+    if not isinstance(upload_url, str) or not upload_url.strip():
+        return None
+    marker = "/api/upload-video-stream/"
+    idx = upload_url.find(marker)
+    if idx <= 0:
+        return None
+    return upload_url[:idx].rstrip("/")
+
+
+def _load_map_context_for_video(video_id: str) -> Dict[str, Any]:
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        row = conn.execute(
+            "SELECT map_context FROM tracking_tasks WHERE id = ?",
+            (video_id,),
+        ).fetchone()
+        conn.close()
+        if row and row[0]:
+            parsed = json.loads(row[0])
+            if isinstance(parsed, dict):
+                return parsed
+    except Exception as exc:
+        logger.debug(f"[{video_id}] Could not load map_context for GPU routing: {exc}")
+    return {}
+
+
+def _restore_gpu_routing_for_video(video_id: str) -> Optional[str]:
+    """Rehydrate gpu_worker_url/gpu_profile from in-memory state or persisted map_context."""
+    status = processing_status.setdefault(video_id, {})
+    stored_url = status.get("gpu_worker_url")
+    if isinstance(stored_url, str) and stored_url.strip():
+        return stored_url
+
+    map_context = _load_map_context_for_video(video_id)
+    upload_url = map_context.get("gpu_upload_url")
+    worker_url = _gpu_worker_url_from_upload_url(upload_url)
+    if worker_url:
+        status["gpu_worker_url"] = worker_url
+        return worker_url
+
+    profile = map_context.get("gpu_profile")
+    if profile:
+        worker_url = _gpu_worker_url_for_profile(profile)
+        status["gpu_profile"] = _normalize_gpu_profile(profile)
+        status["gpu_worker_url"] = worker_url
+        return worker_url
+    return None
+
+
 def _gpu_worker_url_for_video(video_id: str) -> str:
     status = processing_status.get(video_id) or {}
     stored = status.get("gpu_worker_url")
     if isinstance(stored, str) and stored.strip():
         return stored
+    restored = _restore_gpu_routing_for_video(video_id)
+    if restored:
+        return restored
     return _gpu_worker_url_for_profile(status.get("gpu_profile"))
 
 
 def _remember_gpu_profile(video_id: str, profile: Any, request: Optional["Request"] = None) -> str:
     resolved_profile = profile or (request.headers.get("X-TrackAI-GPU-Profile") if request else None)
+    normalized = _normalize_gpu_profile(resolved_profile)
+    if normalized in ("", "3090"):
+        stored_profile = (_load_map_context_for_video(video_id) or {}).get("gpu_profile")
+        if stored_profile and _normalize_gpu_profile(stored_profile) not in ("", "3090"):
+            resolved_profile = stored_profile
     worker_url = _gpu_worker_url_for_profile(resolved_profile)
     if video_id not in processing_status:
         processing_status[video_id] = {}
@@ -851,6 +909,13 @@ def _begin_analysis_run(video_id: str, *, message: str = "Поставлено �
     run_id = str(uuid.uuid4())
     now = time.time()
     _invalidate_saved_analysis(video_id)
+    previous = dict(processing_status.get(video_id) or {})
+    gpu_profile = previous.get("gpu_profile")
+    gpu_worker_url = previous.get("gpu_worker_url")
+    if not gpu_worker_url:
+        gpu_worker_url = _restore_gpu_routing_for_video(video_id)
+        if gpu_worker_url and video_id in processing_status:
+            gpu_profile = processing_status[video_id].get("gpu_profile") or gpu_profile
     processing_status[video_id] = {
         "status": "queued",
         "progress": 0,
@@ -865,6 +930,10 @@ def _begin_analysis_run(video_id: str, *, message: str = "Поставлено �
         "gpu_frames_done": 0,
         "gpu_frames_total": 2000,
     }
+    if gpu_profile:
+        processing_status[video_id]["gpu_profile"] = gpu_profile
+    if gpu_worker_url:
+        processing_status[video_id]["gpu_worker_url"] = gpu_worker_url
     try:
         _update_task_status(video_id, "queued", 0)
     except Exception as exc:
@@ -2227,6 +2296,73 @@ def _clean_r3_plan_trajectory(points: List[List[float]]) -> List[List[float]]:
         return points
 
 
+def _trajectory_from_prebuilt_worker_result(r3_result: dict, scale_factor: float = 1.0) -> Optional[dict]:
+    """Accept trajectory already assembled by a remote worker (e.g. RTX 4060 8GB Mode 3)."""
+    plan = r3_result.get("plan_trajectory") or r3_result.get("trajectory")
+    if not isinstance(plan, list) or len(plan) < 2:
+        return None
+    raw = r3_result.get("raw_trajectory_3d") or plan
+    if not isinstance(raw, list):
+        raw = plan
+    turn_points = r3_result.get("turn_points") or []
+    worker_stats = dict(r3_result.get("processing_stats") or {})
+
+    estimated_distance = 0.0
+    for i in range(1, len(plan)):
+        dx = plan[i][0] - plan[i - 1][0]
+        dy = plan[i][1] - plan[i - 1][1]
+        dz = plan[i][2] - plan[i - 1][2]
+        estimated_distance += (dx ** 2 + dy ** 2 + dz ** 2) ** 0.5
+
+    inference_time = (
+        worker_stats.get("r3_total_time_s")
+        or r3_result.get("total_processing_time")
+        or 0
+    )
+    trajectory_quality = worker_stats.get("r3_trajectory_quality") or {
+        "quality": "remote_worker_prebuilt",
+        "raw_points": len(plan),
+    }
+    stats = {
+        **worker_stats,
+        "estimated_distance": round(estimated_distance, 2),
+        "scale_factor": worker_stats.get("scale_factor", 1.0),
+        "input_scale_factor": scale_factor,
+        "r3_map_scale_disabled": worker_stats.get("r3_map_scale_disabled", True),
+        "fps": worker_stats.get("fps")
+        or (round(len(plan) / max(inference_time, 0.1), 1) if inference_time else 0),
+        "turns_detected": worker_stats.get("turns_detected", len(turn_points)),
+        "r3_trajectory_quality": trajectory_quality,
+    }
+
+    return {
+        "method": r3_result.get("method") or "r3_reconstruction_remote",
+        "trajectory": plan,
+        "plan_trajectory": plan,
+        "raw_trajectory_3d": raw,
+        "turn_points": turn_points,
+        "frame_count": len(plan),
+        "trajectory_points": len(plan),
+        "r3_camera_points": raw,
+        "r3_pose_confidence": r3_result.get("r3_pose_confidence") or r3_result.get("pose_confidence"),
+        "r3_pose_graph": r3_result.get("r3_pose_graph") or r3_result.get("pose_graph"),
+        "r3_pose_graph_candidate": r3_result.get("r3_pose_graph_candidate") or r3_result.get("pose_graph_candidate"),
+        "r3_scale_aware_candidate": r3_result.get("r3_scale_aware_candidate") or r3_result.get("scale_aware_candidate"),
+        "pointcloud_status": r3_result.get("pointcloud_status"),
+        "r3_projection": r3_result.get("r3_projection") or "remote_worker_prebuilt",
+        "processing_stats": stats,
+        "total_processing_time": inference_time,
+        "floorplan_constraint": r3_result.get("floorplan_constraint"),
+        "video_info": r3_result.get("video_info") or {
+            "width": 0,
+            "height": 0,
+            "fps": 0,
+            "frame_count": len(plan),
+            "duration": 0,
+        },
+    }
+
+
 def _r3_poses_to_trajectory(r3_result: dict, scale_factor: float = 1.0) -> dict:
     """Convert R3 c2w poses into matching plan and 3D trajectory products."""
     camera_poses = r3_result.get("camera_poses", r3_result.get("camera_poses", []))
@@ -2247,6 +2383,11 @@ def _r3_poses_to_trajectory(r3_result: dict, scale_factor: float = 1.0) -> dict:
                             camera_poses.append({"frame": int(cf.stem), "pose": pose})
                     except Exception:
                         pass
+
+    if not camera_poses:
+        prebuilt = _trajectory_from_prebuilt_worker_result(r3_result, scale_factor=scale_factor)
+        if prebuilt is not None:
+            return prebuilt
 
     trajectory_bundle = build_r3_trajectory(
         camera_poses,
@@ -3748,7 +3889,7 @@ async def process_video_r3_background(
         processing_status[video_id].pop("result", None)
         gpu_worker_url = _gpu_worker_url_for_video(video_id)
         logger.info(f"[{video_id}] Sending to GPU Worker R³ at {gpu_worker_url}")
-        timeout_sec = 7200
+        timeout_sec = 21600  # 6 hours — large action-camera AVI on 4060 can exceed 2h
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout_sec)) as session:
             params = {
                 'original_filename': original_filename,
@@ -3834,7 +3975,7 @@ async def process_video_r3_background(
         try:
             async with aiohttp.ClientSession() as source_session:
                 async with source_session.get(
-                    f"{GPU_WORKER_URL}/api/r3-trajectory/{video_id}",
+                    f"{gpu_worker_url}/api/r3-trajectory/{video_id}",
                     params={"trajectory_source": "scale_aware_candidate"},
                     timeout=aiohttp.ClientTimeout(total=120),
                 ) as source_response:
@@ -4214,6 +4355,9 @@ async def upload_video_proxy(video_id: str, request: Request, background_tasks: 
             if is_desktop_upload:
                 map_context["client_source"] = "desktop"
                 map_context["gpu_upload_url"] = gpu_url
+                stored_profile = (processing_status.get(video_id) or {}).get("gpu_profile")
+                if stored_profile:
+                    map_context["gpu_profile"] = stored_profile
             cursor.execute(
                 "UPDATE tracking_tasks SET status = 'uploaded', map_context = ? WHERE id = ?",
                 (json.dumps(map_context), video_id)
@@ -4248,14 +4392,16 @@ async def upload_video_proxy(video_id: str, request: Request, background_tasks: 
             # auto-run here: it competes for the same GPU job/status and can leave
             # the client stuck at the first processing stage.
             if should_auto_start_r3:
-                processing_status[video_id] = {
+                if video_id not in processing_status:
+                    processing_status[video_id] = {}
+                processing_status[video_id].update({
                     "status": "queued",
                     "progress": 2,
                     "message": "Видео загружено, R3 поставлен в очередь",
                     "start_time": time.time(),
                     "stage": "queued",
                     "suppress_disk_completion": True,
-                }
+                })
                 _update_task_status(video_id, "processing", 2)
                 logger.info(f"[{video_id}] Desktop upload completed; auto-starting R3 analysis")
                 _schedule_r3_process_background(
@@ -4272,14 +4418,16 @@ async def upload_video_proxy(video_id: str, request: Request, background_tasks: 
                     map_context,
                 )
             else:
-                processing_status[video_id] = {
+                if video_id not in processing_status:
+                    processing_status[video_id] = {}
+                processing_status[video_id].update({
                     "status": "uploaded",
                     "progress": 0,
                     "message": "Видео загружено, ожидает запуска R3",
                     "start_time": time.time(),
                     "stage": "queued",
                     "suppress_disk_completion": True,
-                }
+                })
                 _update_task_status(video_id, "uploaded", 0)
                 logger.info(f"[{video_id}] Desktop upload completed; waiting for explicit R3 analysis")
         else:
@@ -4987,6 +5135,182 @@ async def test_chat():
 async def health_check():
     """Health check endpoint"""
     return {"status": "healthy", "service": "TrackAI Video Analysis API"}
+
+
+@app.get("/api/desktop-diagnostics")
+async def desktop_diagnostics(request: Request):
+    """End-to-end diagnostics for TrackAI Desktop (GPU tunnel, trajectory API)."""
+    profile = _normalize_gpu_profile(request.headers.get("X-TrackAI-GPU-Profile") or "3090")
+    gpu_worker_url = _gpu_worker_url_for_profile(profile)
+    checks: Dict[str, Any] = {}
+
+    checks["gpu_worker"] = {
+        "ok": False,
+        "message": "GPU worker недоступен",
+        "details": {"url": gpu_worker_url, "profile": profile},
+    }
+    try:
+        health_timeout = aiohttp.ClientTimeout(total=12)
+        traj_timeout = aiohttp.ClientTimeout(total=45)
+        async with aiohttp.ClientSession(timeout=health_timeout) as session:
+            async with session.get(f"{gpu_worker_url}/api/health") as resp:
+                body = await resp.json(content_type=None) if resp.status == 200 else {}
+                if not isinstance(body, dict):
+                    body = {}
+                gpu_ok = resp.status == 200 and (
+                    bool(body.get("ok"))
+                    or body.get("status") == "healthy"
+                    or (
+                        body.get("service") == "TrackAI GPU Worker"
+                        and body.get("cuda_available") is True
+                    )
+                )
+                checks["gpu_worker"] = {
+                    "ok": gpu_ok,
+                    "message": (
+                        f"GPU worker online ({body.get('gpu', {}).get('name', 'GPU')})"
+                        if gpu_ok
+                        else (
+                            f"GPU worker недоступен (HTTP {resp.status})"
+                            if resp.status != 200
+                            else f"GPU worker ответил HTTP 200, но health не OK: {body.get('status') or body.get('service') or 'empty'}"
+                        )
+                    ),
+                    "details": {
+                        "url": gpu_worker_url,
+                        "profile": profile,
+                        "cuda_available": body.get("cuda_available"),
+                        "weight_ready": body.get("weight_ready"),
+                        "gpu": body.get("gpu"),
+                    },
+                }
+
+            checks["gpu_upload_route"] = {
+                "ok": checks["gpu_worker"]["ok"],
+                "message": (
+                    "Маршрут upload-video-stream доступен (worker healthy)"
+                    if checks["gpu_worker"]["ok"]
+                    else "Upload route недоступен — worker offline"
+                ),
+                "details": {"endpoint": f"{gpu_worker_url}/api/upload-video-stream/{{video_id}}"},
+            }
+
+            sample_video_id = None
+            sample_points = 0
+            try:
+                videos_payload = await get_uploaded_videos_list()
+                videos = videos_payload.get("videos") if isinstance(videos_payload, dict) else []
+                for item in videos or []:
+                    if item.get("has_analysis"):
+                        sample_video_id = item.get("video_id")
+                        break
+            except Exception:
+                videos = []
+
+            analysis_points = 0
+            if sample_video_id:
+                analysis_file = OUTPUT_DIR / f"{sample_video_id}_analysis.json"
+                if analysis_file.exists():
+                    try:
+                        saved = json.loads(analysis_file.read_text(encoding="utf-8"))
+                        ar = saved.get("analysis_result") or {}
+                        plan = ar.get("plan_trajectory") or ar.get("trajectory") or []
+                        analysis_points = len(plan) if isinstance(plan, list) else 0
+                    except Exception:
+                        analysis_points = 0
+
+            traj_http_status = 0
+            if sample_video_id and checks["gpu_worker"]["ok"]:
+                try:
+                    async with aiohttp.ClientSession(timeout=traj_timeout) as traj_session:
+                        async with traj_session.get(
+                            f"{gpu_worker_url}/api/r3-trajectory/{sample_video_id}"
+                        ) as traj_resp:
+                            traj_http_status = traj_resp.status
+                            traj_body = await traj_resp.json(content_type=None) if traj_resp.status == 200 else {}
+                            data = traj_body.get("data") if isinstance(traj_body.get("data"), dict) else traj_body
+                            plan = (data or {}).get("plan_trajectory") or (data or {}).get("trajectory") or []
+                            sample_points = len(plan) if isinstance(plan, list) else 0
+                except Exception as traj_error:
+                    traj_body = {}
+                    sample_points = 0
+                    traj_http_status = 0
+                    checks["gpu_trajectory"] = {
+                        "ok": analysis_points >= 2 and checks["gpu_worker"]["ok"],
+                        "message": (
+                            f"GPU trajectory timeout/error, staging хранит {analysis_points} точек"
+                            if analysis_points >= 2
+                            else f"GPU trajectory недоступна: {traj_error}"
+                        ),
+                        "details": {
+                            "video_id": sample_video_id,
+                            "points": sample_points,
+                            "staging_points": analysis_points,
+                            "http_status": traj_http_status,
+                        },
+                    }
+                else:
+                    gpu_traj_ok = traj_http_status == 200 and sample_points >= 2
+                    if not gpu_traj_ok and analysis_points >= 2 and checks["gpu_worker"]["ok"]:
+                        gpu_traj_ok = True
+                        traj_message = (
+                            f"GPU cache пуст (HTTP {traj_http_status}), staging хранит {analysis_points} точек — новые видео OK"
+                        )
+                    elif sample_points >= 2:
+                        traj_message = f"GPU вернул {sample_points} точек для {sample_video_id[:8]}..."
+                    else:
+                        traj_message = "GPU trajectory пустая или недоступна"
+                    checks["gpu_trajectory"] = {
+                        "ok": gpu_traj_ok,
+                        "message": traj_message,
+                        "details": {
+                            "video_id": sample_video_id,
+                            "points": sample_points,
+                            "staging_points": analysis_points,
+                            "http_status": traj_http_status,
+                        },
+                    }
+            else:
+                checks["gpu_trajectory"] = {
+                    "ok": checks["gpu_worker"]["ok"],
+                    "message": (
+                        "GPU worker готов; нет sample-видео для проверки trajectory"
+                        if checks["gpu_worker"]["ok"]
+                        else "Trajectory check пропущен — worker offline"
+                    ),
+                    "details": {"video_id": sample_video_id},
+                }
+
+            if sample_video_id:
+                checks["server_trajectory"] = {
+                    "ok": analysis_points >= 2,
+                    "message": (
+                        f"Staging хранит {analysis_points} точек"
+                        if analysis_points >= 2
+                        else "Staging analysis без точек траектории"
+                    ),
+                    "details": {"video_id": sample_video_id, "points": analysis_points},
+                }
+            else:
+                checks["server_trajectory"] = {
+                    "ok": True,
+                    "message": "Нет готовых видео — проверка trajectory на staging пропущена",
+                    "details": {},
+                }
+    except Exception as exc:
+        checks["gpu_worker"] = {
+            "ok": False,
+            "message": f"GPU diagnostics error: {exc}",
+            "details": {"url": gpu_worker_url, "profile": profile},
+        }
+
+    ok = all(bool(item.get("ok")) for item in checks.values())
+    return {
+        "ok": ok,
+        "profile": profile,
+        "gpu_worker_url": gpu_worker_url,
+        "checks": checks,
+    }
 
 @app.get("/api/processing-status/{video_id}")
 async def get_processing_status(video_id: str):

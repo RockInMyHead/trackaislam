@@ -63,11 +63,14 @@ desktop/
 # Docs
 docs/
 
-# Scripts
+# Scripts (keep deployment/GPU/PC helpers; ignore one-off temp scripts if added later)
 scripts/*
-!scripts/electron-builder.rtx4060ti.cjs
-!scripts/build-windows-gpu-runtime.ps1
-!scripts/validate-windows-gpu-runtime.cjs
+!scripts/*.ps1
+!scripts/*.cjs
+!scripts/*.sh
+!scripts/run_*.py
+!scripts/test_*.py
+!scripts/orchestrate-*.sh
 
 # Temp / test
 test.txt

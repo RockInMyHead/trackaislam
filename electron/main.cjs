@@ -7,6 +7,7 @@ const localGpuRuntime = require('./localGpuRuntime.cjs');
 const adminMirror = require('./adminMirror.cjs');
 const { createProcessingModeManager } = require('./processingModeManager.cjs');
 const { bootstrapDesktopGraphics } = require('./graphicsBootstrap.cjs');
+const { runDesktopDiagnostics } = require('./desktopDiagnostics.cjs');
 const packageMetadata = require('../package.json');
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -185,6 +186,27 @@ function setupCameraImport() {
   });
   ipcMain.handle('desktop-api:get-processing-status', async (_event, videoId) => {
     return fetchDesktopJson(`/api/processing-status/${encodeURIComponent(String(videoId))}`);
+  });
+
+  ipcMain.handle('desktop:run-diagnostics', async () => {
+    const selected = processingModeManager.getDefinition();
+    const result = await runDesktopDiagnostics({
+      serverUrl: getActiveAppUrl(),
+      gpuProfile: processingModeManager.getActiveGpuProfile(),
+      allowsNetwork: processingModeManager.allowsNetwork(),
+      desktopInfo: {
+        version: packageMetadata.version,
+        platform: process.platform,
+        softwareRendering: desktopBootstrap.softwareRendering,
+        hasLocalGpu: processingModeManager.hasLocalGpu,
+        selectedModeId: selected.id,
+      },
+    });
+    desktopLogs?.log('info', 'desktop:diagnostics', {
+      ok: result.ok,
+      checks: result.checks?.map((item) => ({ id: item.id, ok: item.ok, message: item.message })),
+    });
+    return result;
   });
 
   ipcMain.handle('processing:list-modes', () => processingModeManager.listModes());

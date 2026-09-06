@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('trackai', {
     getUploadedVideos: () => ipcRenderer.invoke('desktop-api:get-uploaded-videos'),
     getVideoAnalysis: (videoId) => ipcRenderer.invoke('desktop-api:get-video-analysis', videoId),
     getProcessingStatus: (videoId) => ipcRenderer.invoke('desktop-api:get-processing-status', videoId),
+    runDiagnostics: () => ipcRenderer.invoke('desktop:run-diagnostics'),
   },
   localCpu: {
     process: (video) => ipcRenderer.invoke('local-cpu:process', video),

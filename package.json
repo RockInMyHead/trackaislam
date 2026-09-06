@@ -1,7 +1,7 @@
 {
   "name": "trackai",
   "private": true,
-  "version": "1.18.25-local.4060ti",
+  "version": "1.18.28-local.4060ti",
   "type": "module",
   "scripts": {
     "dev": "vite",

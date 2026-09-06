@@ -31,7 +31,9 @@ function createProcessingModeManager(options = {}) {
     localOnly = false,
     hasLocalGpu = true,
   } = options;
-  const defaultModeId = localOnly && hasLocalGpu ? 'mode2' : 'mode1';
+  const defaultModeId = localOnly
+    ? (hasLocalGpu ? 'mode2' : 'mode3')
+    : 'mode1';
   let selectedModeId = defaultModeId;
 
   const configPath = () => path.join(app.getPath('userData'), 'processing-mode.json');
@@ -44,6 +46,10 @@ function createProcessingModeManager(options = {}) {
       }
       if (!hasLocalGpu && selectedModeId === 'mode2') {
         selectedModeId = 'mode1';
+        save();
+      }
+      if (localOnly && !hasLocalGpu && selectedModeId === 'mode1') {
+        selectedModeId = 'mode3';
         save();
       }
     } catch {
